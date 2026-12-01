@@ -2,7 +2,10 @@
   "name": "DSOpus",
   "short_name": "DSOpus",
   "description": "Professional astrophotography processing.",
-  "icons": [{ "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png" }],
+  "icons": [
+    { "src": "favicon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ],
   "theme_color": "#070a12",
   "background_color": "#070a12",
   "display": "standalone"

@@ -9,9 +9,16 @@
   "theme_color": "#080912",
   "icons": [
     {
+      "src": "/DSOpus/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
       "src": "/DSOpus/favicon-32.png",
       "sizes": "256x256",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     }
   ]
 }
