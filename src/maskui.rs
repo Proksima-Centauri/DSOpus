@@ -3,6 +3,7 @@
 //! (copy-on-write, so running background renders keep a consistent snapshot) and then
 //! calls `refresh`, which re-renders because the bank revision is part of the render key.
 use crate::{
+    i18n::tr,
     mask::{Bank, Combine, Layer, MaskDef, Overlay, Preview, Shape, Stroke, KINDS, SLOT_NAMES},
     origin, panel, refresh, ui, App,
 };
@@ -110,7 +111,7 @@ pub fn sync_lists(s: &App) {
         let sel = s.edit_mask.get().and_then(|id| bank.defs.iter().position(|d| d.id == id));
         ed.masks.set_selected(sel.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
     }
-    let with_none: Vec<&str> = std::iter::once("None").chain(names.iter().copied()).collect();
+    let with_none: Vec<&str> = std::iter::once(tr("None")).chain(names.iter().copied()).collect();
     for u in s.slot_ui.borrow().iter() {
         u.list.splice(0, u.list.n_items(), &with_none);
         let assigned = bank.slots[u.slot];
@@ -121,7 +122,7 @@ pub fn sync_lists(s: &App) {
         } else {
             u.btn.remove_css_class("accent");
         }
-        let tip = assigned.and_then(|id| bank.def(id)).map_or("Mask…".to_owned(), |d| format!("Mask: {}", d.name));
+        let tip = assigned.and_then(|id| bank.def(id)).map_or(tr("Mask…").to_owned(), |d| tr("Mask: {}").replace("{}", &d.name));
         u.btn.set_tooltip_text(Some(&tip));
     }
     s.ui_busy.set(was);
@@ -133,7 +134,7 @@ fn fill_layers(s: &App, ed: &Editor, d: &MaskDef) {
     }
     for (i, l) in d.layers.iter().enumerate() {
         let row = gtk::Box::builder().spacing(8).margin_top(4).margin_bottom(4).margin_start(6).margin_end(6).build();
-        let on = gtk::CheckButton::builder().active(l.on).tooltip_text("Layer on / off").build();
+        let on = gtk::CheckButton::builder().active(l.on).tooltip_text(tr("Layer on / off")).build();
         let st = s.clone();
         on.connect_toggled(move |b| {
             if !st.ui_busy.get() {
@@ -146,7 +147,7 @@ fn fill_layers(s: &App, ed: &Editor, d: &MaskDef) {
             }
         });
         row.append(&on);
-        let text = format!("{} · {}{}", op_name(l.op), l.shape.label(), if l.invert { " (inverted)" } else { "" });
+        let text = format!("{} · {}{}", tr(op_name(l.op)), tr(l.shape.label()), if l.invert { tr(" (inverted)") } else { "" });
         row.append(&gtk::Label::builder().label(text).xalign(0.0).hexpand(true).build());
         ed.layers.append(&row);
     }
@@ -194,15 +195,15 @@ pub fn rebuild(s: &App) {
             ed.invert.set_active(r.invert);
             let used = bank.used_by(d.id);
             ed.used.set_label(&if used.is_empty() {
-                "Not used by any adjustment yet.".to_owned()
+                tr("Not used by any adjustment yet.").to_owned()
             } else {
-                format!("Used by: {}", used.join(", "))
+                tr("Used by: {}").replace("{}", &used.iter().map(|n| tr(n)).collect::<Vec<_>>().join(", "))
             });
             fill_layers(s, &ed, d);
         }
         None => {
             ed.name.set_text("");
-            ed.used.set_label("No mask yet: press + or use the mask button next to a slider.");
+            ed.used.set_label(tr("No mask yet: press + or use the mask button next to a slider."));
             while let Some(c) = ed.layers.first_child() {
                 ed.layers.remove(&c);
             }
@@ -248,7 +249,7 @@ pub fn set_tool(s: &App, tool: Tool) {
 }
 
 fn tool_toggle(s: &App, ed: &Editor, label: &str, tooltip: &str, tool: Tool) -> gtk::ToggleButton {
-    let b = gtk::ToggleButton::builder().label(label).tooltip_text(tooltip).hexpand(true).build();
+    let b = gtk::ToggleButton::builder().label(tr(label)).tooltip_text(tr(tooltip)).hexpand(true).build();
     let st = s.clone();
     b.connect_toggled(move |b| {
         if st.ui_busy.get() {
@@ -291,19 +292,19 @@ fn build_params(s: &App) {
     }
     ed.tools.borrow_mut().clear();
     let Some(layer) = selected_layer(s) else {
-        let hint = if s.edit_mask.get().is_some() { "Select a layer, or add one above." } else { "" };
+        let hint = if s.edit_mask.get().is_some() { tr("Select a layer, or add one above.") } else { "" };
         ed.params.append(&gtk::Label::builder().label(hint).css_classes(["dim-label"]).xalign(0.0).build());
         return;
     };
     // Operator and per-layer invert.
-    let ops = gtk::DropDown::from_strings(&["Add", "Subtract", "Intersect"]);
+    let ops = gtk::DropDown::from_strings(&["Add", "Subtract", "Intersect"].map(tr));
     ops.set_selected(match layer.op {
         Combine::Add => 0,
         Combine::Subtract => 1,
         Combine::Intersect => 2,
     });
     ops.set_hexpand(true);
-    ops.set_tooltip_text(Some("How this layer combines with the layers above it"));
+    ops.set_tooltip_text(Some(tr("How this layer combines with the layers above it")));
     let st = s.clone();
     ops.connect_selected_notify(move |dd| {
         if st.ui_busy.get() {
@@ -313,7 +314,7 @@ fn build_params(s: &App) {
         edit_layer(&st, move |l| l.op = op);
         defer(&st, refill);
     });
-    let inv = gtk::CheckButton::builder().label("Invert layer").active(layer.invert).build();
+    let inv = gtk::CheckButton::builder().label(tr("Invert layer")).active(layer.invert).build();
     let st = s.clone();
     inv.connect_toggled(move |b| {
         if st.ui_busy.get() {
@@ -386,7 +387,7 @@ fn build_params(s: &App) {
                 let b = st.brush.get();
                 st.brush.set([b[0], a.value() as f32 / 100.0]);
             });
-            let clear = gtk::Button::with_label("Clear strokes");
+            let clear = gtk::Button::with_label(tr("Clear strokes"));
             let st = s.clone();
             clear.connect_clicked(move |_| {
                 edit_layer(&st, |l| {
@@ -405,7 +406,7 @@ fn build_params(s: &App) {
                 _ => "Drag from the centre outwards",
             };
             g.add(&tool_toggle(s, &ed, "Draw on image", what, Tool::Draw));
-            let reset = gtk::Button::with_label("Reset shape");
+            let reset = gtk::Button::with_label(tr("Reset shape"));
             let (st, kind) = (s.clone(), KINDS.iter().position(|k| *k == layer.shape.label()).unwrap_or(5));
             reset.connect_clicked(move |_| edit_layer(&st, |l| l.shape = Shape::default_for(kind)));
             g.add(&reset);
@@ -417,23 +418,23 @@ fn build_params(s: &App) {
 
 /// Small button for one adjustment slot: choose, create or edit its mask.
 pub fn slot_button(s: &App, slot: usize) -> gtk::MenuButton {
-    let list = gtk::StringList::new(&["None"]);
+    let list = gtk::StringList::new(&[tr("None")]);
     let dd = gtk::DropDown::builder().model(&list).build();
     let btn = gtk::MenuButton::builder()
         .icon_name("edit-select-all-symbolic")
         .css_classes(["flat", "circular"])
         .valign(gtk::Align::Center)
-        .tooltip_text("Mask…")
+        .tooltip_text(tr("Mask…"))
         .build();
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     body.set_margin_top(10);
     body.set_margin_bottom(10);
     body.set_margin_start(10);
     body.set_margin_end(10);
-    body.append(&gtk::Label::builder().label(format!("Mask for {}", SLOT_NAMES[slot])).css_classes(["heading"]).xalign(0.0).build());
+    body.append(&gtk::Label::builder().label(tr("Mask for {}").replace("{}", tr(SLOT_NAMES[slot]))).css_classes(["heading"]).xalign(0.0).build());
     body.append(&dd);
     let row = gtk::Box::builder().spacing(6).homogeneous(true).build();
-    let (new, edit) = (gtk::Button::with_label("New mask"), gtk::Button::with_label("Edit mask"));
+    let (new, edit) = (gtk::Button::with_label(tr("New mask")), gtk::Button::with_label(tr("Edit mask")));
     row.append(&new);
     row.append(&edit);
     body.append(&row);
@@ -458,7 +459,7 @@ pub fn slot_button(s: &App, slot: usize) -> gtk::MenuButton {
     new.connect_clicked(move |_| {
         let mut id = 0;
         change(&st, |b| {
-            id = b.add(MaskDef::new(format!("Mask {}", b.defs.len() + 1)));
+            id = b.add(MaskDef::new(tr("Mask {}").replace("{}", &(b.defs.len() + 1).to_string())));
             b.slots[slot] = Some(id);
         });
         st.edit_mask.set(Some(id));
@@ -485,16 +486,16 @@ pub fn slot_button(s: &App, slot: usize) -> gtk::MenuButton {
 // ---------------------------------------------------------------- editor panel
 
 fn icon_button(icon: &str, tip: &str) -> gtk::Button {
-    gtk::Button::builder().icon_name(icon).tooltip_text(tip).valign(gtk::Align::Center).css_classes(["flat"]).build()
+    gtk::Button::builder().icon_name(icon).tooltip_text(tr(tip)).valign(gtk::Align::Center).css_classes(["flat"]).build()
 }
 
 pub fn build(s: &App, parent: &gtk::Box) {
     let list = gtk::StringList::new(&[]);
     let g = ui::group(parent, "Mask Editor");
     g.set_description(Some(
-        "Limit where an adjustment applies. Use the mask button next to a slider, Levels or Curves; one mask can serve several adjustments.",
+        tr("Limit where an adjustment applies. Use the mask button next to a slider, Levels or Curves; one mask can serve several adjustments."),
     ));
-    let masks = adw::ComboRow::builder().title("Mask").model(&list).build();
+    let masks = adw::ComboRow::builder().title(tr("Mask")).model(&list).build();
     let (new, dup, del) = (
         icon_button("list-add-symbolic", "New mask"),
         icon_button("edit-copy-symbolic", "Duplicate mask"),
@@ -504,11 +505,11 @@ pub fn build(s: &App, parent: &gtk::Box) {
         masks.add_suffix(b);
     }
     g.add(&masks);
-    let name = adw::EntryRow::builder().title("Name").build();
-    let enabled = adw::SwitchRow::builder().title("Mask enabled").subtitle("Off: adjustments using it apply everywhere").active(true).build();
+    let name = adw::EntryRow::builder().title(tr("Name")).build();
+    let enabled = adw::SwitchRow::builder().title(tr("Mask enabled")).subtitle(tr("Off: adjustments using it apply everywhere")).active(true).build();
     let preview = adw::ComboRow::builder()
-        .title("Preview on image")
-        .model(&gtk::StringList::new(&["Off", "Red overlay", "Grayscale"]))
+        .title(tr("Preview on image"))
+        .model(&gtk::StringList::new(&["Off", "Red overlay", "Grayscale"].map(tr)))
         .build();
     g.add(&name);
     g.add(&enabled);
@@ -520,9 +521,9 @@ pub fn build(s: &App, parent: &gtk::Box) {
     let gl = ui::group(parent, "Layers");
     let layers = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::Single).css_classes(["boxed-list"]).build();
     gl.add(&layers);
-    let kind = gtk::DropDown::from_strings(&KINDS);
+    let kind = gtk::DropDown::from_strings(&KINDS.map(tr));
     kind.set_hexpand(true);
-    let add = gtk::Button::with_label("Add layer");
+    let add = gtk::Button::with_label(tr("Add layer"));
     let (rm, up, down) = (
         icon_button("list-remove-symbolic", "Remove layer"),
         icon_button("go-up-symbolic", "Move up"),
@@ -540,7 +541,7 @@ pub fn build(s: &App, parent: &gtk::Box) {
 
     // Refinement
     let gr = ui::group(parent, "Refine");
-    gr.set_description(Some("Pixel values are full-resolution pixels; previews scale them."));
+    gr.set_description(Some(tr("Pixel values are full-resolution pixels; previews scale them.")));
     let specs: [(&str, (f64, f64, f64)); 6] = [
         ("Grow / shrink (px)", (-100.0, 100.0, 0.0)),
         ("Smooth (px)", (0.0, 50.0, 0.0)),
@@ -572,7 +573,7 @@ pub fn build(s: &App, parent: &gtk::Box) {
         });
         refine.push(adj);
     }
-    let invert = adw::SwitchRow::builder().title("Invert mask").build();
+    let invert = adw::SwitchRow::builder().title(tr("Invert mask")).build();
     gr.add(&invert);
 
     // ---- signals
@@ -589,7 +590,7 @@ pub fn build(s: &App, parent: &gtk::Box) {
     let st = s.clone();
     new.connect_clicked(move |_| {
         let mut id = 0;
-        change(&st, |b| id = b.add(MaskDef::new(format!("Mask {}", b.defs.len() + 1))));
+        change(&st, |b| id = b.add(MaskDef::new(tr("Mask {}").replace("{}", &(b.defs.len() + 1).to_string()))));
         st.edit_mask.set(Some(id));
         st.sel_layer.set(None);
         rebuild(&st);
@@ -600,7 +601,7 @@ pub fn build(s: &App, parent: &gtk::Box) {
         let mut id = None;
         change(&st, |b| {
             let mut d = src;
-            d.name = format!("{} copy", d.name);
+            d.name = tr("{} copy").replace("{}", &d.name);
             d.rev = 0;
             id = Some(b.add(d));
         });

@@ -1,4 +1,5 @@
 //! Small helpers composing native GTK4 / libadwaita widgets.
+use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::{cairo, gdk, glib};
 use std::rc::Rc;
@@ -46,6 +47,7 @@ pub fn slider_with(
     toggle: bool,
     changed: impl Fn() + 'static,
 ) -> Slider {
+    let title = tr(title);
     let changed = Rc::new(changed);
     let adj = gtk::Adjustment::new(default, min, max, (max - min) / 100.0, (max - min) / 10.0, 0.0);
     // The spin button shares the adjustment, so typing and dragging stay in sync.
@@ -54,7 +56,7 @@ pub fn slider_with(
     spin.set_width_chars(5);
     spin.set_valign(gtk::Align::Center);
     let on = gtk::CheckButton::builder().active(true).valign(gtk::Align::Center)
-        .tooltip_text("Enable / disable this adjustment").build();
+        .tooltip_text(tr("Enable / disable this adjustment")).build();
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     if toggle {
         head.append(&on);
@@ -97,7 +99,7 @@ pub fn slider_with(
 }
 
 pub fn group(parent: &gtk::Box, title: &str) -> adw::PreferencesGroup {
-    let g = adw::PreferencesGroup::builder().title(title).build();
+    let g = adw::PreferencesGroup::builder().title(tr(title)).build();
     parent.append(&g);
     g
 }
@@ -107,7 +109,7 @@ pub fn group(parent: &gtk::Box, title: &str) -> adw::PreferencesGroup {
 pub fn group_toggle(parent: &gtk::Box, title: &str) -> (adw::PreferencesGroup, gtk::Box, gtk::Switch) {
     let g = group(parent, title);
     let sw = gtk::Switch::builder().active(true).valign(gtk::Align::Center)
-        .tooltip_text("Enable / disable").build();
+        .tooltip_text(tr("Enable / disable")).build();
     g.set_header_suffix(Some(&sw));
     let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
     g.add(&body);
@@ -129,6 +131,19 @@ pub fn panel(width: i32) -> (gtk::ScrolledWindow, gtk::Box) {
         .child(&content)
         .build();
     (scroll, content)
+}
+
+/// Wrapping labels (group descriptions, hints) otherwise ask for their whole text on one line,
+/// which sets the width of a side panel; this caps what they ask for.
+pub fn cap_labels(widget: &impl IsA<gtk::Widget>) {
+    let mut child = widget.first_child();
+    while let Some(w) = child {
+        if let Some(label) = w.downcast_ref::<gtk::Label>().filter(|l| l.wraps() && l.max_width_chars() < 0) {
+            label.set_max_width_chars(44);
+        }
+        cap_labels(&w);
+        child = w.next_sibling();
+    }
 }
 
 /// Rounded card around a drawing area.
@@ -196,7 +211,7 @@ pub fn fixed_card(area: &gtk::DrawingArea) -> gtk::Frame {
 pub fn range_bar(range: Rc<std::cell::Cell<(f64, f64)>>, changed: impl Fn() + 'static) -> gtk::DrawingArea {
     const MIN: f64 = 1.0 / 16.0;
     let area = gtk::DrawingArea::builder().content_width(HIST_W as i32 + 16).content_height(18)
-        .halign(gtk::Align::Center).margin_top(6).tooltip_text("Histogram zoom; double-click resets").build();
+        .halign(gtk::Align::Center).margin_top(6).tooltip_text(tr("Histogram zoom; double-click resets")).build();
     let r = range.clone();
     area.set_draw_func(move |_, cr, w, h| {
         let (x0, mid) = (hist_x0(w), h as f64 / 2.0);
@@ -354,9 +369,33 @@ pub fn gradient(row: &adw::PreferencesRow, class: &str) {
     }
 }
 
+/// Colour ranges of the colour mixer, in the order of `develop::CENTRES`.
+pub const MIXER_COLORS: [(&str, &str); 8] = [
+    ("Red", "#e03c3c"), ("Orange", "#f08c32"), ("Yellow", "#e8c92f"), ("Green", "#3fb950"),
+    ("Aqua", "#2fc4c4"), ("Blue", "#3b7ddd"), ("Purple", "#8a52d8"), ("Magenta", "#d23fb8"),
+];
+
+/// Style class of a mixer slider track: `mode` 0 = hue, 1 = saturation, 2 = luminance.
+pub fn mixer_class(mode: usize, color: usize) -> String {
+    format!("mix{}{color}", ["h", "s", "l"][mode])
+}
+
+/// Hue tracks run from the neighbouring colour through this one to the next, saturation tracks
+/// from grey, luminance tracks from dark to light.
+fn mixer_css() -> String {
+    let mut css = String::new();
+    for (i, (_, c)) in MIXER_COLORS.iter().enumerate() {
+        let (prev, next) = (MIXER_COLORS[(i + 7) % 8].1, MIXER_COLORS[(i + 1) % 8].1);
+        for (mode, stops) in [format!("{prev}, {c}, {next}"), format!("#8a8a8a, {c}, {c}"), format!("#1c1c1c, {c}, #f2f2f2")].iter().enumerate() {
+            css += &format!("scale.{} trough {{ background-image: linear-gradient(to right, {stops}); }}\n", mixer_class(mode, i));
+        }
+    }
+    css
+}
+
 pub fn load_css() {
     let css = gtk::CssProvider::new();
-    css.load_from_string(
+    let mut text = String::from(
         "label.ai-mark { border: 1.5px solid currentColor; border-radius: 999px; min-width: 15px; min-height: 15px;
              font: bold 11px serif; }
          scale.gradient trough { min-height: 8px; }
@@ -367,8 +406,10 @@ pub fn load_css() {
          scale.temp trough { background-image: linear-gradient(to right, #2f6fe0, #bbb, #f2c230); }
          scale.tint trough { background-image: linear-gradient(to right, #2fae4f, #bbb, #d23fb8); }
          scale.sat trough { background-image: linear-gradient(to right, #8a8a8a, #c86478, #d2a03c, #50b478, #3c82d2); }
-         scale.vib trough { background-image: linear-gradient(to right, #8a8a8a, #a68ab0, #8aa4c8, #8ab8a0, #c8b080); }",
+         scale.vib trough { background-image: linear-gradient(to right, #8a8a8a, #a68ab0, #8aa4c8, #8ab8a0, #c8b080); }\n",
     );
+    text += &mixer_css();
+    css.load_from_string(&text);
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
     }

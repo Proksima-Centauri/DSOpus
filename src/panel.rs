@@ -1,5 +1,5 @@
 //! Right-hand panel: draggable, collapsible cards that follow what the user is doing.
-use crate::{maskui, App};
+use crate::{i18n::tr, maskui, App};
 use adw::prelude::*;
 use gtk::{gdk, glib};
 use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc, time::Duration};
@@ -50,8 +50,8 @@ fn card(s: &App, id: &'static str, title: &str, body: &gtk::Box) -> Card {
     let head = gtk::Box::builder().spacing(8).margin_top(6).margin_bottom(6).margin_start(10).margin_end(6).build();
     head.set_cursor_from_name(Some("grab"));
     head.append(&gtk::Image::from_icon_name("list-drag-handle-symbolic"));
-    head.append(&gtk::Label::builder().label(title).css_classes(["heading"]).hexpand(true).xalign(0.0).build());
-    let fold = gtk::ToggleButton::builder().icon_name("pan-down-symbolic").tooltip_text("Show / hide")
+    head.append(&gtk::Label::builder().label(tr(title)).css_classes(["heading"]).hexpand(true).xalign(0.0).build());
+    let fold = gtk::ToggleButton::builder().icon_name("pan-down-symbolic").tooltip_text(tr("Show / hide"))
         .css_classes(["flat", "circular"]).active(true).build();
     head.append(&fold);
     body.set_margin_start(8);
@@ -106,7 +106,7 @@ pub fn build(s: &App, scroll: &gtk::ScrolledWindow, content: &gtk::Box, histogra
         stats.attach(&gtk::Label::builder().label(*name).css_classes(["heading"]).build(), col as i32, 0, 1, 1);
     }
     for (row, name) in ["Mean", "Median", "Std dev", "Black %", "White %"].iter().enumerate() {
-        stats.attach(&gtk::Label::builder().label(*name).xalign(0.0).css_classes(["dim-label"]).build(), 0, row as i32 + 1, 1, 1);
+        stats.attach(&gtk::Label::builder().label(tr(name)).xalign(0.0).css_classes(["dim-label"]).build(), 0, row as i32 + 1, 1, 1);
         for col in 1..4 {
             let v = gtk::Label::builder().label("–").css_classes(["numeric"]).build();
             stats.attach(&v, col, row as i32 + 1, 1, 1);
@@ -118,7 +118,7 @@ pub fn build(s: &App, scroll: &gtk::ScrolledWindow, content: &gtk::Box, histogra
     stats_body.append(&stats);
     stats_body.append(&hints);
 
-    let auto = gtk::CheckButton::builder().label("Open relevant widgets automatically").active(true).build();
+    let auto = gtk::CheckButton::builder().label(tr("Open relevant widgets automatically")).active(true).build();
     content.append(&auto);
     let list = gtk::Box::new(gtk::Orientation::Vertical, 12);
     content.append(&list);
@@ -226,16 +226,16 @@ pub fn update_stats(s: &App) {
     let min = |k: usize| m.iter().map(|c| c[k]).fold(255.0, f64::min);
     let mut tips = Vec::new();
     if linear && max(1) < 10.0 {
-        tips.push("• Very dark, possibly linear data: try Auto-stretch.");
+        tips.push(tr("• Very dark, possibly linear data: try Auto-stretch."));
     }
     if max(4) > 0.5 {
-        tips.push("• Highlights are clipping: lower Exposure or Whites.");
+        tips.push(tr("• Highlights are clipping: lower Exposure or Whites."));
     }
     if max(3) > 1.0 {
-        tips.push("• Shadows are clipping: raise Blacks or the black point.");
+        tips.push(tr("• Shadows are clipping: raise Blacks or the black point."));
     }
     if max(1) - min(1) > 8.0 {
-        tips.push("• Background colour cast: adjust Temperature / Tint.");
+        tips.push(tr("• Background colour cast: adjust Temperature / Tint."));
     }
     dock.hints.set_label(&tips.join("\n"));
     dock.hints.set_visible(!tips.is_empty());

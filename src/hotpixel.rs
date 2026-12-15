@@ -1,7 +1,7 @@
 //! Hot pixel brush (step 3): repairs hot, cold and dead pixels and cosmic-ray / muon trails
 //! where the user paints. The repair is independent of the GUI; the second half of the file is the brush tool.
 use crate::{
-    file_busy, maskui::{self, Tool}, origin, panel, processing::Img, refresh, toast, ui, App, Doc,
+    file_busy, i18n::tr, maskui::{self, Tool}, origin, panel, processing::Img, refresh, toast, ui, App, Doc,
 };
 use adw::prelude::*;
 use gtk::cairo;
@@ -459,9 +459,9 @@ fn flush(s: &App) {
 pub fn build(s: &App, page: &gtk::Box) {
     let g = ui::group(page, "Hot pixel brush");
     g.set_description(Some(
-        "Paint over hot, cold or dead pixels and cosmic-ray trails to rebuild them from their surroundings. \
+        tr("Paint over hot, cold or dead pixels and cosmic-ray trails to rebuild them from their surroundings. \
          Stars beside the stroke are kept; paint over a spot’s centre to remove it. Changes the working image. \
-         Esc leaves the tool.",
+         Esc leaves the tool."),
     ));
     g.add(&s.hot_toggle);
     let (size, _) = ui::slider(&g, "Brush size (px)", (3.0, 100.0, s.hot_size.get() as f64), 0, || {});
@@ -496,7 +496,7 @@ pub fn gesture(s: &App) {
         let Some(d) = st.doc.borrow().clone() else { return };
         // Another edit (GraXpert, crop, …) may change the image under the stroke.
         if st.editing.get() && !st.hot_busy.get() {
-            return toast(&st, "Wait until processing has finished");
+            return toast(&st, tr("Wait until processing has finished"));
         }
         let Some((p, _)) = to_image(&st, &d, px, py) else { return };
         if p[0] >= 0.0 && p[1] >= 0.0 && p[0] < d.full.w as f32 && p[1] < d.full.h as f32 {

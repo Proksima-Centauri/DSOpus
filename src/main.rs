@@ -2,6 +2,7 @@ mod background;
 mod denoise;
 mod develop;
 mod hotpixel;
+mod i18n;
 mod io;
 mod local;
 mod mask;
@@ -17,6 +18,7 @@ mod watermark;
 
 use adw::prelude::*;
 use develop::{develop, Dev, Scene};
+use i18n::tr;
 use gtk::{cairo, gio, glib};
 use processing::{process, Img, Params, Stretch};
 use rayon::prelude::*;
@@ -24,6 +26,8 @@ use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc, sync::{atomic::{AtomicU6
 use watermark::Watermark;
 
 const APP_ID: &str = "io.github.dsopus";
+/// What "Open with" offers DSOpus for: the formats `io::load` reads (FITS has two names in use).
+const MIME_TYPES: &str = "image/fits;application/fits;image/tiff;image/png;image/jpeg;";
 
 /// Longest side of the live preview. Full resolution is used for the star view and saving.
 const PROXY: usize = 1600;
@@ -184,9 +188,9 @@ fn edit_then(s: &App, job: impl FnOnce(&Doc) -> Result<Img, String> + Send + 'st
     if s.editing.get() {
         return;
     }
-    let Some(d) = s.doc.borrow().clone() else { return toast(s, "Open an image first") };
+    let Some(d) = s.doc.borrow().clone() else { return toast(s, tr("Open an image first")) };
     file_busy(s, true);
-    toast(s, "Processing…");
+    toast(s, tr("Processing…"));
     let s = s.clone();
     ui::background(
         move || job(&d).map(|img| make_doc(img, d.meta.clone())),
@@ -247,15 +251,15 @@ fn quick_save(s: &App) {
 
 fn write_file(s: &App, key: Key, st: Stretch, d: Arc<Doc>, path: PathBuf) {
     file_busy(s, true);
-    toast(s, "Saving full resolution…");
+    toast(s, tr("Saving full resolution…"));
     let (bank, cache) = (s.bank.borrow().clone(), s.cache.clone());
     let wm = s.watermark.borrow().clone();
     let s = s.clone();
     ui::background(
         move || {
             match io::save(export_image(&d, &key, st, &bank, &cache, &wm), &d.meta, &path) {
-                Ok(()) => format!("Saved {}", path.display()),
-                Err(e) => format!("Save failed: {e}"),
+                Ok(()) => tr("Saved {}").replace("{}", &path.display().to_string()),
+                Err(e) => tr("Save failed: {}").replace("{}", &e),
             }
         },
         move |msg| {
@@ -516,7 +520,7 @@ fn filters(list: &[(&str, &[&str])]) -> gio::ListStore {
     let store = gio::ListStore::new::<gtk::FileFilter>();
     for (name, suffixes) in list {
         let f = gtk::FileFilter::new();
-        f.set_name(Some(name));
+        f.set_name(Some(tr(name)));
         suffixes.iter().for_each(|x| f.add_suffix(x));
         store.append(&f);
     }
@@ -527,28 +531,38 @@ fn open(s: &App) {
     if s.editing.get() {
         return;
     }
-    let dialog = gtk::FileDialog::builder().title("Open image").build();
+    let dialog = gtk::FileDialog::builder().title(tr("Open image")).build();
     dialog.set_filters(Some(&filters(&[("Images", &["fit", "fits", "fts", "tif", "tiff", "png", "jpg", "jpeg"])])));
     let s = s.clone();
     dialog.open(Some(&s.window.clone()), gio::Cancellable::NONE, move |res| {
-        let Some(path) = res.ok().and_then(|f| f.path()) else { return };
-        file_busy(&s, true);
-        let source = path.clone();
-        let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-        ui::background(move || load_doc(&path), move |result| {
-            file_busy(&s, false);
-            match result {
-                Ok(d) => {
-                    *s.path.borrow_mut() = source;
-                    let format = if d.meta.fits { 0 } else { 1 };
-                    if let Some(c) = s.controls.borrow().as_ref() {
-                        c.format.set_selected(format);
-                    }
-                    loaded(&s, d, &name)
+        if let Some(path) = res.ok().and_then(|f| f.path()) {
+            open_path(&s, path);
+        }
+    });
+}
+
+/// Loads `path` as the working image: from the dialog, or from the file manager's "Open with".
+fn open_path(s: &App, path: std::path::PathBuf) {
+    if s.editing.get() {
+        return toast(s, tr("Wait until processing has finished"));
+    }
+    file_busy(s, true);
+    let s = s.clone();
+    let source = path.clone();
+    let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    ui::background(move || load_doc(&path), move |result| {
+        file_busy(&s, false);
+        match result {
+            Ok(d) => {
+                *s.path.borrow_mut() = source;
+                let format = if d.meta.fits { 0 } else { 1 };
+                if let Some(c) = s.controls.borrow().as_ref() {
+                    c.format.set_selected(format);
                 }
-                Err(e) => toast(&s, &format!("Open failed: {e}")),
+                loaded(&s, d, &name)
             }
-        });
+            Err(e) => toast(&s, &tr("Open failed: {}").replace("{}", &e)),
+        }
     });
 }
 
@@ -582,7 +596,7 @@ fn save(s: &App) {
     }
     let Some((key, st, d)) = current(s) else { return };
     let initial = if d.meta.fits { "corrected.fits" } else { "corrected.tif" };
-    let dialog = gtk::FileDialog::builder().title("Save as").initial_name(initial).build();
+    let dialog = gtk::FileDialog::builder().title(tr("Save as")).initial_name(initial).build();
     dialog.set_filters(Some(&filters(&[
         ("All supported", &["fits", "tif", "png", "jpg"]),
         ("FITS 32-bit", &["fits"]),
@@ -761,11 +775,11 @@ fn toolbar(
     bar.append(clip);
     bar.append(&gtk::Box::builder().hexpand(true).build());
 
-    let out = gtk::Button::builder().icon_name("zoom-out-symbolic").tooltip_text("Zoom out (−)").build();
-    let into = gtk::Button::builder().icon_name("zoom-in-symbolic").tooltip_text("Zoom in (+)").build();
+    let out = gtk::Button::builder().icon_name("zoom-out-symbolic").tooltip_text(tr("Zoom out (−)")).build();
+    let into = gtk::Button::builder().icon_name("zoom-in-symbolic").tooltip_text(tr("Zoom in (+)")).build();
     let spin = gtk::SpinButton::new(Some(zoom), 1.0, 0);
     spin.set_width_chars(4);
-    spin.set_tooltip_text(Some("Zoom (%)\n+ / − zoom · arrows pan (Shift: faster) · 0 fit · 1 actual size"));
+    spin.set_tooltip_text(Some(tr("Zoom (%)\n+ / − zoom · arrows pan (Shift: faster) · 0 fit · 1 actual size")));
     let (st, z) = (s.clone(), zoom.clone());
     out.connect_clicked(move |_| set_zoom(&st, z.value() / 1.25));
     let (st, z) = (s.clone(), zoom.clone());
@@ -777,10 +791,10 @@ fn toolbar(
     bar.append(&zoomer);
     bar.append(&gtk::Label::builder().label("%").css_classes(["dim-label"]).build());
 
-    let fit_button = gtk::Button::builder().label("Fit").tooltip_text("Fit to window (0)").build();
+    let fit_button = gtk::Button::builder().label(tr("Fit")).tooltip_text(tr("Fit to window (0)")).build();
     let st = s.clone();
     fit_button.connect_clicked(move |_| fit(&st));
-    let actual = gtk::Button::builder().label("100%").tooltip_text("Actual size (1)").build();
+    let actual = gtk::Button::builder().label(tr("100%")).tooltip_text(tr("Actual size (1)")).build();
     let st = s.clone();
     actual.connect_clicked(move |_| set_zoom(&st, 100.0));
     let sizes = gtk::Box::builder().css_classes(["linked"]).build();
@@ -913,6 +927,11 @@ fn keys(s: &App) {
     s.window.add_controller(keys);
 }
 
+thread_local! {
+    /// The window's state, for files handed over by the file manager.
+    static CURRENT: std::cell::RefCell<Option<App>> = const { std::cell::RefCell::new(None) };
+}
+
 fn build(app: &adw::Application) {
     let window = adw::ApplicationWindow::builder()
         .application(app)
@@ -928,11 +947,11 @@ fn build(app: &adw::Application) {
     let stack = gtk::Stack::new();
     let empty = adw::StatusPage::builder()
         .icon_name("image-x-generic-symbolic")
-        .title("Open an Image")
-        .description("FITS, TIFF, PNG or JPEG")
+        .title(tr("Open an Image"))
+        .description(tr("FITS, TIFF, PNG or JPEG"))
         .build();
     let open_button = gtk::Button::builder()
-        .label("Open…")
+        .label(tr("Open…"))
         .action_name("win.open")
         .halign(gtk::Align::Center)
         .css_classes(["pill", "suggested-action"])
@@ -954,14 +973,14 @@ fn build(app: &adw::Application) {
         title: adw::WindowTitle::new("DSOpus", ""), spinner: gtk::Spinner::new(),
         stack, main, preview, histogram,
         crop_mode: Default::default(), frame: Default::default(),
-        crop_toggle: gtk::ToggleButton::builder().label("Crop Tool").tooltip_text("Show the crop frame").build(),
+        crop_toggle: gtk::ToggleButton::builder().label(tr("Crop Tool")).tooltip_text(tr("Show the crop frame")).build(),
         mask_busy: Default::default(), mask_done: Default::default(), hist_range: Rc::new(Cell::new((0.0, 1.0))),
         bank: Default::default(), cache: Default::default(), edit_mask: Default::default(),
         sel_layer: Default::default(), ui_busy: Default::default(), maskui: Default::default(),
         slot_ui: Default::default(), mask_tool: Default::default(), overlay: Default::default(),
         brush: Cell::new([0.03, 0.5]), painting: Default::default(), dock: Default::default(),
         watermark: Default::default(),
-        hot_toggle: gtk::ToggleButton::builder().label("Paint hot pixels").tooltip_text("Turn the brush on or off").build(),
+        hot_toggle: gtk::ToggleButton::builder().label(tr("Paint hot pixels")).tooltip_text(tr("Turn the brush on or off")).build(),
         hot_size: Cell::new(12.0), hot_window: Cell::new(2), hot_path: Default::default(), hot_queue: Default::default(),
         hot_busy: Default::default(), cursor: Default::default(),
     });
@@ -971,7 +990,7 @@ fn build(app: &adw::Application) {
     };
 
     // Left: tools.
-    let (left, tools) = ui::panel(320);
+    let (left, tools) = ui::panel(410);
     let pages = steps::wizard(&tools);
     let histogram_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let g = histogram_card.clone();
@@ -1007,7 +1026,7 @@ fn build(app: &adw::Application) {
         sliders.push(ui::slider_with(&g, name, (0.0, 100.0, value), 0, true, changed(&s)));
     }
     let switch = |g: &adw::PreferencesGroup, title: &str, on: bool| {
-        let row = adw::SwitchRow::builder().title(title).active(on).build();
+        let row = adw::SwitchRow::builder().title(tr(title)).active(on).build();
         let st = s.clone();
         row.connect_active_notify(move |_| refresh(&st));
         g.add(&row);
@@ -1026,7 +1045,7 @@ fn build(app: &adw::Application) {
     zoom.connect_value_changed(move |_| st.main.queue_draw());
     // View controls live in the toolbar above the image.
     let toggle_button = |label: &str, tip: &str, on: bool| {
-        let b = gtk::ToggleButton::builder().label(label).tooltip_text(tip).active(on).build();
+        let b = gtk::ToggleButton::builder().label(tr(label)).tooltip_text(tr(tip)).active(on).build();
         let st = s.clone();
         b.connect_toggled(move |_| refresh(&st));
         b
@@ -1065,9 +1084,9 @@ fn build(app: &adw::Application) {
     center.append(&s.stack);
 
     // Right: star inspector.
-    let (right, inspector) = ui::panel(320);
+    let (right, inspector) = ui::panel(400);
     let star_card = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    star_card.append(&gtk::Label::builder().label("Click a star. Drag the divider: before | after.")
+    star_card.append(&gtk::Label::builder().label(tr("Click a star. Drag the divider: before | after."))
         .wrap(true).xalign(0.0).css_classes(["dim-label"]).build());
     star_card.append(&ui::card(&s.preview));
     let g = adw::PreferencesGroup::new();
@@ -1076,6 +1095,8 @@ fn build(app: &adw::Application) {
     let (star_zoom, _) = ui::slider(&g, "Preview zoom", (2.0, 32.0, 8.0), 0, move || st.preview.queue_draw());
     *s.controls.borrow_mut() = Some(Controls { sliders, stars_only, original, clip, stretch, linked, zoom, star_zoom, dev, format });
     panel::build(&s, &right, &inspector, histogram_card, star_card, mask_card);
+    ui::cap_labels(&left);
+    ui::cap_labels(&right);
     let st = s.clone();
     right.connect_visible_notify(move |p| {
         if !p.is_visible() && st.mask_tool.get() != maskui::Tool::HotPixel {
@@ -1094,20 +1115,20 @@ fn build(app: &adw::Application) {
 
     let header = adw::HeaderBar::builder().title_widget(&s.title).build();
     let toggle = |icon: &str, tip: &str, panel: &gtk::ScrolledWindow| {
-        let b = gtk::ToggleButton::builder().icon_name(icon).tooltip_text(tip).active(true).build();
+        let b = gtk::ToggleButton::builder().icon_name(icon).tooltip_text(tr(tip)).active(true).build();
         b.bind_property("active", panel, "visible").bidirectional().sync_create().build();
         b
     };
     header.pack_start(&toggle("sidebar-show-symbolic", "Tools", &left));
-    header.pack_start(&gtk::Button::builder().label("Open").action_name("win.open").build());
+    header.pack_start(&gtk::Button::builder().label(tr("Open")).action_name("win.open").build());
     let menu = gio::Menu::new();
-    menu.append(Some("Open…"), Some("win.open"));
-    menu.append(Some("Save As…"), Some("win.save"));
-    menu.append(Some("About"), Some("win.about"));
+    menu.append(Some(tr("Open…")), Some("win.open"));
+    menu.append(Some(tr("Save As…")), Some("win.save"));
+    menu.append(Some(tr("About")), Some("win.about"));
     header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).build());
     header.pack_end(&toggle("sidebar-show-right-symbolic", "Widget panel", &right));
-    header.pack_end(&gtk::Button::builder().label("Save As").action_name("win.save").build());
-    header.pack_end(&gtk::Button::builder().label("Quick Save").action_name("win.quick").css_classes(["suggested-action"]).build());
+    header.pack_end(&gtk::Button::builder().label(tr("Save As")).action_name("win.save").build());
+    header.pack_end(&gtk::Button::builder().label(tr("Quick Save")).action_name("win.quick").css_classes(["suggested-action"]).build());
     header.pack_end(&s.spinner);
 
     // Narrow windows hide the inspector.
@@ -1153,6 +1174,7 @@ fn build(app: &adw::Application) {
     ui::load_css();
     gtk::Window::set_default_icon_name(APP_ID);
     window.present();
+    CURRENT.with(|c| *c.borrow_mut() = Some(s));
 }
 
 /// GNOME takes the dock icon from an installed desktop entry.
@@ -1162,9 +1184,19 @@ fn install_icon() -> std::io::Result<()> {
     std::fs::create_dir_all(&icons)?;
     std::fs::write(icons.join(format!("{APP_ID}.png")), include_bytes!("../data/icon.png"))?;
     let exe = std::env::current_exe()?;
-    let entry = format!("[Desktop Entry]\nType=Application\nName=DSOpus\nStartupWMClass={APP_ID}\nExec=\"{}\"\nIcon={APP_ID}\nCategories=Graphics;\n", exe.display());
-    std::fs::create_dir_all(data.join("applications"))?;
-    std::fs::write(data.join(format!("applications/{APP_ID}.desktop")), entry)?;
+    // `%F` passes the files chosen in "Open with"; MimeType lists DSOpus there for these formats.
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=DSOpus\nStartupWMClass={APP_ID}\nExec=\"{}\" %F\nIcon={APP_ID}\n\
+         Terminal=false\nStartupNotify=true\nCategories=Graphics;\nMimeType={MIME_TYPES}\n",
+        exe.display()
+    );
+    let (dir, file) = (data.join("applications"), data.join(format!("applications/{APP_ID}.desktop")));
+    std::fs::create_dir_all(&dir)?;
+    // The desktop reads the type list from a cache, so it is refreshed whenever the entry changes.
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(entry.as_str()) {
+        std::fs::write(&file, entry)?;
+        let _ = std::process::Command::new("update-desktop-database").arg(&dir).status();
+    }
     pin_to_dock(&data.join("dsopus-pinned"));
     Ok(())
 }
@@ -1199,7 +1231,19 @@ fn main() -> glib::ExitCode {
         eprintln!("Icon not installed: {e}");
     }
     glib::set_application_name("DSOpus");
-    let app = adw::Application::builder().application_id(APP_ID).build();
+    let app = adw::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_activate(build);
+    // One image at a time: with several files the first is opened. Also reached when DSOpus
+    // is already running and a file is opened with it again.
+    app.connect_open(|app, files, _| {
+        if CURRENT.with(|c| c.borrow().is_none()) {
+            build(app);
+        }
+        let state = CURRENT.with(|c| c.borrow().clone());
+        if let (Some(s), Some(path)) = (state, files.iter().find_map(|f| f.path())) {
+            s.window.present();
+            open_path(&s, path);
+        }
+    });
     app.run()
 }

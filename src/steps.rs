@@ -1,5 +1,6 @@
 //! Left panel: processing steps 1–5 and 7.
 use crate::{apply_auto_stretch, background, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
+use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use std::{cell::Cell, path::PathBuf, rc::Rc};
@@ -7,14 +8,14 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 /// Wizard: numbered step buttons, Back / Next and one screen per step.
 pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
     const NAMES: [&str; 7] = ["Open & Crop", "Background Extraction", "Denoising", "Stretch", "Camera FITS", "Star Processing", "Save"];
-    let stack = gtk::Stack::builder().vhomogeneous(false).transition_type(gtk::StackTransitionType::SlideLeftRight).build();
-    let title = gtk::Label::builder().css_classes(["title-4"]).hexpand(true).wrap(true).label(NAMES[0]).build();
-    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text("Back").sensitive(false).build();
-    let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text("Next").build();
+    let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).transition_type(gtk::StackTransitionType::SlideLeftRight).build();
+    let title = gtk::Label::builder().css_classes(["title-4"]).hexpand(true).wrap(true).label(tr(NAMES[0])).build();
+    let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(tr("Back")).sensitive(false).build();
+    let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text(tr("Next")).build();
     let dots = gtk::Box::builder().css_classes(["linked"]).homogeneous(true).build();
     let mut tabs: Vec<gtk::ToggleButton> = Vec::new();
     let mut pages = Vec::new();
-    for (i, name) in NAMES.into_iter().enumerate() {
+    for (i, name) in NAMES.map(tr).into_iter().enumerate() {
         let page = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
         stack.add_named(&page, Some(&i.to_string()));
         pages.push(page);
@@ -53,18 +54,18 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
 /// (Adwaita's "dialog-information" is a light bulb).
 fn ai_icon() -> gtk::Label {
     gtk::Label::builder().label("i").css_classes(["ai-mark"]).halign(gtk::Align::Center).valign(gtk::Align::Center)
-        .tooltip_text("Uses AI").build()
+        .tooltip_text(tr("Uses AI")).build()
 }
 
 /// Says plainly that a tool uses AI.
 fn ai_notice(g: &adw::PreferencesGroup, detail: &str) {
-    let row = adw::ActionRow::builder().title("This tool uses AI").subtitle(detail).subtitle_lines(0).build();
+    let row = adw::ActionRow::builder().title(tr("This tool uses AI")).subtitle(tr(detail)).subtitle_lines(0).build();
     row.add_prefix(&ai_icon());
     g.add(&row);
 }
 
 fn button(parent: &gtk::Box, label: &str, s: &App, run: impl Fn(&App) + 'static) -> gtk::Button {
-    let b = gtk::Button::with_label(label);
+    let b = gtk::Button::with_label(tr(label));
     let s = s.clone();
     b.connect_clicked(move |_| run(&s));
     parent.append(&b);
@@ -84,7 +85,7 @@ fn graxpert_path() -> PathBuf {
 }
 
 fn locate(s: &App) {
-    let dialog = gtk::FileDialog::builder().title("Locate the GraXpert executable").build();
+    let dialog = gtk::FileDialog::builder().title(tr("Locate the GraXpert executable")).build();
     dialog.open(Some(&s.window), gio::Cancellable::NONE, |res| {
         if let Some(path) = res.ok().and_then(|f| f.path()) {
             let _ = std::fs::write(config(), path.to_string_lossy().as_bytes());
@@ -100,7 +101,7 @@ fn graxpert_step(page: &gtk::Box, s: &App, label: &str, cmd: &'static str, optio
         let (exe, value) = (graxpert_path(), amount.value() / 100.0);
         edit(s, move |d: &Doc| develop::graxpert(&exe, &d.full, &d.meta, cmd, option, value));
     });
-    run.set_label(&format!("{label} (AI)"));
+    run.set_label(&format!("{} (AI)", tr(label)));
     button(page, "Locate GraXpert…", s, locate);
 }
 
@@ -155,12 +156,12 @@ fn mark(s: &App, f: impl FnOnce(&mut Watermark)) {
 fn watermark_group(page: &gtk::Box, s: &App) {
     let wm = s.watermark.borrow().clone();
     let g = ui::group(page, "Watermark");
-    g.set_description(Some("Text drawn over the preview and every saved file."));
-    let on = adw::SwitchRow::builder().title("Add watermark").active(wm.on).build();
-    let text = adw::EntryRow::builder().title("Text").text(wm.text.as_str()).build();
-    let places = ["Top left", "Top", "Top right", "Left", "Centre", "Right", "Bottom left", "Bottom", "Bottom right"];
-    let pos = adw::ComboRow::builder().title("Position").model(&gtk::StringList::new(&places)).selected(wm.pos as u32).build();
-    let colour = adw::ComboRow::builder().title("Colour").model(&gtk::StringList::new(&["White", "Black"]))
+    g.set_description(Some(tr("Text drawn over the preview and every saved file.")));
+    let on = adw::SwitchRow::builder().title(tr("Add watermark")).active(wm.on).build();
+    let text = adw::EntryRow::builder().title(tr("Text")).text(wm.text.as_str()).build();
+    let places = ["Top left", "Top", "Top right", "Left", "Centre", "Right", "Bottom left", "Bottom", "Bottom right"].map(tr);
+    let pos = adw::ComboRow::builder().title(tr("Position")).model(&gtk::StringList::new(&places)).selected(wm.pos as u32).build();
+    let colour = adw::ComboRow::builder().title(tr("Colour")).model(&gtk::StringList::new(&["White", "Black"].map(tr)))
         .selected(!wm.white as u32).build();
     g.add(&on);
     g.add(&text);
@@ -262,7 +263,7 @@ fn levels(page: &gtk::Box, s: &App, tone: Rc<Cell<Tone>>) -> gtk::Switch {
     body.append(&tabs_with_mask(channel_tabs(channel.clone(), move || refresh_view()), s, mask::LEVELS));
     body.append(&ui::fixed_card(&area));
     body.append(&readout);
-    let reset = gtk::Button::with_label("Reset Channel");
+    let reset = gtk::Button::with_label(tr("Reset Channel"));
     let s = s.clone();
     reset.connect_clicked(move |_| {
         let mut t = tone.get();
@@ -383,13 +384,13 @@ fn curves(page: &gtk::Box, s: &App, tone: Rc<Cell<Tone>>) -> gtk::Switch {
     area.add_controller(remove);
 
     let (g, body, on) = ui::group_toggle(page, "Curves");
-    g.set_description(Some("Click to add, drag to move, right-click to remove."));
+    g.set_description(Some(tr("Click to add, drag to move, right-click to remove.")));
     let st = s.clone();
     on.connect_active_notify(move |_| refresh(&st));
     let a = area.clone();
     body.append(&tabs_with_mask(channel_tabs(channel, move || a.queue_draw()), s, mask::CURVES));
     body.append(&ui::fixed_card(&area));
-    let reset = gtk::Button::with_label("Reset Channel");
+    let reset = gtk::Button::with_label(tr("Reset Channel"));
     reset.connect_clicked(move |_| modify(&|c| *c = Curve::default()));
     body.append(&reset);
     on
@@ -400,6 +401,9 @@ pub struct DevControls {
     tone: Rc<Cell<Tone>>,
     levels_on: gtk::Switch,
     curves_on: gtk::Switch,
+    /// Hue, saturation, luminance sliders of the colour mixer, eight colours each, in this order.
+    mixer: Vec<ui::Slider>,
+    mixer_on: gtk::Switch,
 }
 
 impl DevControls {
@@ -413,12 +417,54 @@ impl DevControls {
         if !self.curves_on.is_active() {
             tone.curves = flat.curves;
         }
+        // Mixer sliders are stored mode by mode; `Dev` wants them colour by colour.
+        let mut mixer = [[0.0; 3]; 8];
+        if self.mixer_on.is_active() {
+            for (i, slider) in self.mixer.iter().enumerate() {
+                mixer[i % 8][i / 8] = slider.get(0.0).round() as f32 / 100.0;
+            }
+        }
         Dev {
-            tone, exposure: v(0), contrast: v(1), highlights: v(2), shadows: v(3),
+            mixer, tone, exposure: v(0), contrast: v(1), highlights: v(2), shadows: v(3),
             whites: v(4), blacks: v(5), temp: v(6), tint: v(7), vibrance: v(8), saturation: v(9),
             texture: v(mask::TEXTURE), clarity: v(mask::CLARITY), dehaze: v(mask::DEHAZE),
         }
     }
+}
+
+/// Colour mixer: hue, saturation and luminance of eight colour ranges, one tab for each.
+fn color_mixer(page: &gtk::Box, s: &App) -> (Vec<ui::Slider>, gtk::Switch) {
+    let (g, body, on) = ui::group_toggle(page, "Color Mixer");
+    g.set_description(Some(tr("Hue, saturation and luminance of eight colour ranges. Greys are left alone.")));
+    let st = s.clone();
+    on.connect_active_notify(move |_| refresh(&st));
+    let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).build();
+    let tabs = gtk::Box::builder().css_classes(["linked"]).homogeneous(true).build();
+    let (mut first, mut sliders) = (None::<gtk::ToggleButton>, Vec::new());
+    for (mode, name) in ["Hue", "Saturation", "Luminance"].into_iter().enumerate() {
+        let group = adw::PreferencesGroup::new();
+        stack.add_named(&group, Some(name));
+        for (i, (color, _)) in ui::MIXER_COLORS.iter().enumerate() {
+            let st = s.clone();
+            let sl = ui::slider_with(&group, color, (-100.0, 100.0, 0.0), 0, false, move || refresh(&st));
+            ui::gradient(&sl.row, &ui::mixer_class(mode, i));
+            sliders.push(sl);
+        }
+        let b = gtk::ToggleButton::builder().label(tr(name)).active(mode == 0).build();
+        b.set_group(first.as_ref());
+        first.get_or_insert_with(|| b.clone());
+        let stack = stack.clone();
+        b.connect_toggled(move |b| {
+            if b.is_active() {
+                stack.set_visible_child_name(name);
+            }
+        });
+        tabs.append(&b);
+    }
+    stack.set_visible_child_name("Hue");
+    body.append(&tabs_with_mask(tabs, s, mask::MIXER));
+    body.append(&stack);
+    (sliders, on)
 }
 
 /// Fills steps 1–5 and 7. Returns the live controls and the save format list.
@@ -429,7 +475,7 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     button(page, "Auto Crop", s, |s| edit(s, |d: &Doc| Ok(develop::autocrop(&d.full))));
     // Crop mode is explicit: while it is on, dragging edits the frame; otherwise it pans / selects stars.
     let g = ui::group(page, "Crop");
-    g.set_description(Some("Turn the tool on, drag the handles or the frame. Esc leaves the tool."));
+    g.set_description(Some(tr("Turn the tool on, drag the handles or the frame. Esc leaves the tool.")));
     let st = s.clone();
     s.crop_toggle.connect_toggled(move |b| {
         st.crop_mode.set(b.is_active());
@@ -454,7 +500,7 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     button(page, "Rotate 90° Left", s, |s| edit(s, |d: &Doc| Ok(develop::rotate90(&d.full, false))));
     button(page, "Rotate 90° Right", s, |s| edit(s, |d: &Doc| Ok(develop::rotate90(&d.full, true))));
     let g = ui::group(page, "Optics");
-    g.set_description(Some("Lens distortion and elongated stars towards the corners."));
+    g.set_description(Some(tr("Lens distortion and elongated stars towards the corners.")));
     let (dist, _) = ui::slider(&g, "Distortion (− barrel, + pincushion)", (-10.0, 10.0, 0.0), 1, || {});
     let (corner, _) = ui::slider(&g, "Round corner stars (%)", (0.0, 100.0, 70.0), 0, || {});
     button(page, "Correct Optics", s, move |s| {
@@ -469,9 +515,9 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     // 2 and 3. GraXpert
     graxpert_step(&pages[1], s, "Extract Background", "background-extraction", "-smoothing", "Smoothing");
     let g = ui::group(&pages[1], "Built-in (no GraXpert needed)");
-    g.set_description(Some("Removes gradients; use on linear data, before stretching."));
+    g.set_description(Some(tr("Removes gradients; use on linear data, before stretching.")));
     let (degree, _) = ui::slider(&g, "Model degree", (1.0, 3.0, 2.0), 0, || {});
-    let color = adw::SwitchRow::builder().title("Calibrate colour").subtitle("Neutral background and average star").active(true).build();
+    let color = adw::SwitchRow::builder().title(tr("Calibrate colour")).subtitle(tr("Neutral background and average star")).active(true).build();
     g.add(&color);
     button(&pages[1], "Extract Background (built-in)", s, move |s| {
         let (n, c) = (degree.value().round() as usize, color.is_active());
@@ -489,7 +535,7 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     hotpixel::build(s, &pages[2]);
 
     let g = ui::group(&pages[5], "Halo reduction");
-    g.set_description(Some("Removes the glow around bright stars. Changes the working image."));
+    g.set_description(Some(tr("Removes the glow around bright stars. Changes the working image.")));
     let (strength, _) = ui::slider(&g, "Strength (%)", (0.0, 100.0, 70.0), 0, || {});
     let (size, _) = ui::slider(&g, "Halo size (× star radius)", (2.0, 8.0, 4.0), 1, || {});
     button(&pages[5], "Reduce Halos", s, move |s| {
@@ -500,7 +546,7 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     // 4. Levels and curves
     let tone = Rc::new(Cell::new(Tone::default()));
     let auto = button(&pages[3], "Auto Stretch", s, apply_auto_stretch);
-    auto.set_tooltip_text(Some("Permanently applies the toolbar auto-stretch to the image. Levels and curves are not changed."));
+    auto.set_tooltip_text(Some(tr("Permanently applies the toolbar auto-stretch to the image. Levels and curves are not changed.")));
     let levels_on = levels(&pages[3], s, tone.clone());
     let curves_on = curves(&pages[3], s, tone.clone());
 
@@ -516,11 +562,14 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
         sliders.push(sl);
     }
 
+    let (mixer, mixer_on) = color_mixer(&pages[4], s);
+
     // 7. Save
     watermark_group(&pages[6], s);
-    let format = gtk::DropDown::from_strings(&["FITS 32-bit (.fits)", "TIFF 32-bit (.tif)", "PNG 16-bit (.png)", "JPEG (.jpg)"]);
+    let format = gtk::DropDown::from_strings(&[("FITS 32-bit", "fits"), ("TIFF 32-bit", "tif"), ("PNG 16-bit", "png"), ("JPEG", "jpg")]
+        .map(|(name, ext)| format!("{} (.{ext})", tr(name))).each_ref().map(String::as_str));
     pages[6].append(&format);
     button(&pages[6], "Quick Save", s, quick_save);
     button(&pages[6], "Save As…", s, save);
-    (DevControls { sliders, tone, levels_on, curves_on }, format)
+    (DevControls { sliders, tone, levels_on, curves_on, mixer, mixer_on }, format)
 }

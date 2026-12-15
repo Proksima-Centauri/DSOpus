@@ -2,7 +2,7 @@
 //! Background: tile medians fitted by a 2-D polynomial, rejecting tiles that hold objects.
 //! Colour: equal background level in all channels, then R and B scaled so that the
 //! median unsaturated star is neutral. Meant for linear data; not photometric calibration.
-use crate::processing::Img;
+use crate::{i18n::tr, processing::Img};
 use rayon::prelude::*;
 
 fn median(v: &mut [f32]) -> f32 {
@@ -99,7 +99,7 @@ pub fn extract(img: &Img, degree: usize, calibrate: bool) -> Result<Img, String>
             }
         }
     }
-    let failed = || "Background extraction: too little image area to fit a model".to_owned();
+    let failed = || tr("Background extraction: too little image area to fit a model").to_owned();
     let mut coef = Vec::new();
     for s in &samples {
         coef.push(fit(s, degree).ok_or_else(failed)?);

@@ -1,5 +1,5 @@
 //! Loading and saving: FITS (built in), 32-bit TIFF, PNG, JPEG.
-use crate::processing::Img;
+use crate::{i18n::tr, processing::Img};
 use image::DynamicImage;
 use rayon::prelude::*;
 use std::{io::Write, path::Path};
@@ -51,7 +51,7 @@ fn load_fits(path: &Path) -> Result<(Img, Meta), String> {
         cards.push(card);
     }
     if !ended {
-        return Err("Not a valid FITS file".into());
+        return Err(tr("Not a valid FITS file").into());
     }
     let get = |key: &str| {
         let prefix = format!("{key:<8}=");
@@ -65,14 +65,14 @@ fn load_fits(path: &Path) -> Result<(Img, Meta), String> {
     let (naxis, w, h) = (num("NAXIS", 0.0), num("NAXIS1", 0.0) as usize, num("NAXIS2", 0.0) as usize);
     let planes = if naxis == 3.0 { num("NAXIS3", 1.0) as usize } else { 1 };
     if ![8, 16, 32, -32, -64].contains(&bitpix) || w == 0 || h == 0 || ![1, 3].contains(&planes) {
-        return Err("Unsupported FITS layout".into());
+        return Err(tr("Unsupported FITS layout").into());
     }
     if planes == 1 && get("BAYERPAT").is_some() {
-        return Err("Raw Bayer FITS: debayer or stack it first".into());
+        return Err(tr("Raw Bayer FITS: debayer or stack it first").into());
     }
     let size = (bitpix.unsigned_abs() / 8) as usize;
     let start = ((cards.len() + 1) * 80).div_ceil(2880) * 2880;
-    let data = bytes.get(start..start + w * h * planes * size).ok_or("Truncated FITS file")?;
+    let data = bytes.get(start..start + w * h * planes * size).ok_or_else(|| tr("Truncated FITS file").to_owned())?;
     let (bzero, bscale) = (num("BZERO", 0.0), num("BSCALE", 1.0));
     let v: Vec<f32> = data
         .par_chunks_exact(size)
@@ -118,7 +118,7 @@ pub fn save(mut img: Img, meta: &Meta, path: &Path) -> Result<(), String> {
     }
     let e = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let buf: Vec<f32> = img.px.into_iter().flatten().collect();
-    let rgb = image::Rgb32FImage::from_raw(img.w as u32, img.h as u32, buf).ok_or("Bad size")?;
+    let rgb = image::Rgb32FImage::from_raw(img.w as u32, img.h as u32, buf).ok_or_else(|| tr("Bad size").to_owned())?;
     let out = DynamicImage::ImageRgb32F(rgb);
     match e.as_str() {
         "tif" | "tiff" => out.save(path),
