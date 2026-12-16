@@ -8,6 +8,7 @@ pub const HISTOGRAM: &str = "histogram";
 pub const STATS: &str = "statistics";
 pub const STAR: &str = "star";
 pub const MASKS: &str = "masks";
+pub const ALTAIR: &str = "altair";
 
 struct Card {
     id: &'static str,
@@ -99,7 +100,7 @@ fn card(s: &App, id: &'static str, title: &str, body: &gtk::Box) -> Card {
 }
 
 /// Builds the panel into `content`. `histogram`, `star` and `masks` are the card bodies.
-pub fn build(s: &App, scroll: &gtk::ScrolledWindow, content: &gtk::Box, histogram: gtk::Box, star: gtk::Box, masks: gtk::Box) {
+pub fn build(s: &App, scroll: &gtk::ScrolledWindow, content: &gtk::Box, histogram: gtk::Box, star: gtk::Box, masks: gtk::Box, altair: gtk::Box) {
     let stats = gtk::Grid::builder().column_spacing(12).row_spacing(4).column_homogeneous(true).build();
     let mut values = Vec::new();
     for (col, name) in ["", "R", "G", "B"].iter().enumerate() {
@@ -127,6 +128,7 @@ pub fn build(s: &App, scroll: &gtk::ScrolledWindow, content: &gtk::Box, histogra
         card(s, STATS, "Image Statistics", &stats_body),
         card(s, STAR, "Star Inspector", &star),
         card(s, MASKS, "Masks", &masks),
+        card(s, ALTAIR, "Altair AI", &altair),
     ];
     cards.iter().for_each(|c| list.append(&c.frame));
 

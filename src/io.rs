@@ -1,14 +1,16 @@
 //! Loading and saving: FITS (built in), 32-bit TIFF, PNG, JPEG.
-use crate::{i18n::tr, processing::Img};
+use crate::{debayer, i18n::tr, processing::Img};
 use image::DynamicImage;
 use rayon::prelude::*;
-use std::{io::Write, path::Path};
+use std::{io::Write, path::Path, sync::{Arc, RwLock}};
 
 #[derive(Clone)]
 pub struct Meta {
     pub fits: bool,
     scale: f32,
-    header: Vec<String>,
+    /// Extra header cards (80 characters each), shared by every working copy of the image
+    /// so that edits made in the assistant reach the saved file.
+    header: Arc<RwLock<Vec<String>>>,
     flip: bool,
 }
 
@@ -35,7 +37,7 @@ pub fn load(path: &Path) -> Result<(Img, Meta), String> {
     let rgb = reader.decode().map_err(|e| e.to_string())?.into_rgb32f();
     let (w, h) = (rgb.width() as usize, rgb.height() as usize);
     let px = rgb.pixels().map(|p| p.0).collect();
-    Ok((Img { w, h, px }, Meta { fits: false, scale: 1.0, header: vec![], flip: true }))
+    Ok((Img { w, h, px }, Meta { fits: false, scale: 1.0, header: Default::default(), flip: true }))
 }
 
 fn load_fits(path: &Path) -> Result<(Img, Meta), String> {
@@ -67,9 +69,16 @@ fn load_fits(path: &Path) -> Result<(Img, Meta), String> {
     if ![8, 16, 32, -32, -64].contains(&bitpix) || w == 0 || h == 0 || ![1, 3].contains(&planes) {
         return Err(tr("Unsupported FITS layout").into());
     }
-    if planes == 1 && get("BAYERPAT").is_some() {
-        return Err(tr("Raw Bayer FITS: debayer or stack it first").into());
-    }
+    // Colour-camera raw frame: debayered on load.
+    let bayer = get("BAYERPAT").filter(|_| planes == 1);
+    let cell = match &bayer {
+        Some(p) => {
+            let offset = |key| num(key, 0.0).rem_euclid(2.0) as usize;
+            let cell = debayer::cell(p, offset("XBAYROFF"), offset("YBAYROFF"));
+            Some(cell.filter(|_| w >= 4 && h >= 4).ok_or_else(|| tr("Unknown Bayer pattern").to_owned())?)
+        }
+        None => None,
+    };
     let size = (bitpix.unsigned_abs() / 8) as usize;
     let start = ((cards.len() + 1) * 80).div_ceil(2880) * 2880;
     let data = bytes.get(start..start + w * h * planes * size).ok_or_else(|| tr("Truncated FITS file").to_owned())?;
@@ -103,13 +112,23 @@ fn load_fits(path: &Path) -> Result<(Img, Meta), String> {
         .into_par_iter()
         .map(|i| [v[i] / scale, v[last.min(1) * n + i] / scale, v[last * n + i] / scale])
         .collect();
+    // Before the row flip: the pattern refers to the order stored in the file.
+    if let Some(cell) = cell {
+        let mosaic: Vec<f32> = px.iter().map(|p| p[0]).collect();
+        px = debayer::debayer(&mosaic, w, h, cell);
+    }
     let flip = get("ROWORDER").map_or(true, |r| r != "TOP-DOWN");
     if flip {
         flip_rows(&mut px, w);
     }
     let skip = ["SIMPLE", "BITPIX", "NAXIS", "BZERO", "BSCALE", "EXTEND", "BLANK"];
-    let header = cards.iter().filter(|c| !skip.iter().any(|k| c.starts_with(k))).cloned().collect();
-    Ok((Img { w, h, px }, Meta { fits: true, scale, header, flip }))
+    let mut header: Vec<String> = cards.iter().filter(|c| !skip.iter().any(|k| c.starts_with(k))).cloned().collect();
+    // The saved file is RGB, so it must not be taken for a raw frame again.
+    if let Some(p) = bayer {
+        header.retain(|c| !["BAYERPAT", "XBAYROFF", "YBAYROFF", "COLORTYP"].iter().any(|k| c.starts_with(k)));
+        header.push(format!("{:<80.80}", format!("HISTORY DSOpus: debayered ({p})")));
+    }
+    Ok((Img { w, h, px }, Meta { fits: true, scale, header: Arc::new(RwLock::new(header)), flip }))
 }
 
 pub fn save(mut img: Img, meta: &Meta, path: &Path) -> Result<(), String> {
@@ -137,8 +156,8 @@ fn save_fits(img: &mut Img, meta: &Meta, path: &Path) -> std::io::Result<()> {
     for (k, v) in [("BITPIX", -32), ("NAXIS", 3), ("NAXIS1", img.w as i64), ("NAXIS2", img.h as i64), ("NAXIS3", 3)] {
         head += &card(k, v.to_string());
     }
-    for c in &meta.header {
-        head += c;
+    for c in meta.cards() {
+        head += &format!("{:<80.80}", c);
     }
     head += &format!("{:<80}", "END");
     while head.len() % 2880 != 0 {
@@ -157,6 +176,21 @@ fn save_fits(img: &mut Img, meta: &Meta, path: &Path) -> std::io::Result<()> {
 }
 
 impl Meta {
+    pub fn cards(&self) -> Vec<String> {
+        self.header.read().map(|h| h.clone()).unwrap_or_default()
+    }
+
+    pub fn set_cards(&self, cards: Vec<String>) {
+        if let Ok(mut h) = self.header.write() {
+            *h = cards;
+        }
+    }
+
+    /// The file stores its rows bottom first.
+    pub fn bottom_up(&self) -> bool {
+        self.fits && self.flip
+    }
+
     /// Same header, but samples written as 0..1 (for exchange with GraXpert).
     pub fn unit(&self) -> Meta {
         Meta { scale: 1.0, ..self.clone() }

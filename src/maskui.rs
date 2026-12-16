@@ -51,7 +51,7 @@ pub struct Editor {
 // ---------------------------------------------------------------- editing helpers
 
 /// Edits the bank copy-on-write, then re-renders.
-fn change(s: &App, f: impl FnOnce(&mut Bank)) {
+pub fn change(s: &App, f: impl FnOnce(&mut Bank)) {
     {
         let mut b = s.bank.borrow_mut();
         let b = Arc::make_mut(&mut b);
@@ -212,6 +212,14 @@ pub fn rebuild(s: &App) {
     }
     s.ui_busy.set(was);
     build_params(s);
+    update_overlay(s);
+}
+
+/// Sets the "Preview on image" row (and with it the overlay) from outside the editor.
+pub fn set_preview(s: &App, mode: Preview) {
+    if let Some(ed) = s.maskui.borrow().clone() {
+        ed.preview.set_selected(match mode { Preview::Off => 0, Preview::Red => 1, Preview::Gray => 2 });
+    }
     update_overlay(s);
 }
 

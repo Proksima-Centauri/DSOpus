@@ -1,0 +1,4 @@
+
+# Altair assistant
+ureq = { version = "2", features = ["json"] }
+serde_json = "1"

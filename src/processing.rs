@@ -102,6 +102,17 @@ impl Stretch {
         mtf(((v - k.shadow) / (1.0 - k.shadow)).clamp(0.0, 1.0), k.mid)
     }
 
+    /// Undoes `apply` (for values that were not clipped).
+    pub fn invert(&self, c: usize, v: f32) -> f32 {
+        let k = self.0[c];
+        mtf(v.clamp(0.0, 1.0), 1.0 - k.mid) * (1.0 - k.shadow) + k.shadow
+    }
+
+    /// The same midtones curve without the black point, for layers whose sky is already zero.
+    pub fn black_at_zero(self) -> Self {
+        Self(self.0.map(|k| Curve { shadow: 0.0, ..k }))
+    }
+
     pub fn auto(img: &Img, linked: bool) -> Self {
         if linked {
             Self([Curve::auto(img, |p| (p[0] + p[1] + p[2]) / 3.0); 3])
