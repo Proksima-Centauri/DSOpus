@@ -1,3 +1,6 @@
+<p align="center">
+  <img src="data/icon.png" alt="DSOpus application icon" width="120" />
+</p>
 # DSOpus
 
 **DSOpus** is a desktop image-processing application for astrophotography, built with **Rust**, **GTK4** and **libadwaita**. It provides a guided workflow for preparing astronomical images, correcting gradients and noise, developing tonal and colour data, working with stars and masks, and exporting the result.
