@@ -1,5 +1,5 @@
 //! Geometry (crop, rotate), stretch/correction pipeline and the GraXpert bridge.
-use crate::{i18n::tr, io, local, mask::{View, CURVES, LEVELS, MIXER, SLOTS}, processing::{Img, Stretch}};
+use crate::{progress, i18n::tr, io, local, mask::{View, CURVES, LEVELS, MIXER, SLOTS}, processing::{Img, Stretch}};
 use rayon::prelude::*;
 use std::{f32::consts::{FRAC_PI_2, PI, TAU}, path::Path, process::Command, sync::OnceLock};
 
@@ -464,24 +464,29 @@ pub fn rotate(img: &Img, degrees: f32) -> Img {
 }
 
 /// Runs a GraXpert AI command ("background-extraction" or "denoising") through its CLI.
-pub fn graxpert(exe: &Path, img: &Img, meta: &io::Meta, cmd: &str, option: &str, value: f64) -> Result<Img, String> {
+pub fn graxpert(
+    exe: &Path, img: &Img, meta: &io::Meta, cmd: &str, option: &str, value: f64, monitor: &progress::Monitor,
+) -> Result<Img, String> {
     let dir = std::env::temp_dir().join(format!("dsopus-{}", std::process::id()));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let (input, stem) = (dir.join("in.fits"), dir.join("out"));
     let output = dir.join("out.fits");
     let _ = std::fs::remove_file(&output);
     io::save(img.crop(0, 0, img.w, img.h), &meta.unit(), &input)?;
-    let run = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .arg(&input)
         .args(["-cli", "-cmd", cmd, option, &format!("{value:.2}"), "-output"])
-        .arg(&stem)
-        .output()
+        .arg(&stem);
+    let (status, log) = monitor
+        .run(&mut command)
         .map_err(|e| tr("Cannot start GraXpert ({}). Use “Locate GraXpert” or the built-in extraction.").replace("{}", &e.to_string()))?;
-    let result = if run.status.success() && output.exists() {
+    let result = if monitor.cancelled() {
+        Err(tr("Cancelled").to_owned())
+    } else if status.success() && output.exists() {
         io::load(&output).map(|(img, _)| img)
     } else {
-        let log = String::from_utf8_lossy(&run.stderr);
-        Err(log.lines().last().unwrap_or(tr("GraXpert produced no output")).to_owned())
+        Err(if log.is_empty() { tr("GraXpert produced no output").to_owned() } else { log })
     };
     let _ = std::fs::remove_dir_all(&dir);
     result

@@ -1,5 +1,5 @@
 //! Left panel: processing steps 1–5 and 7.
-use crate::{apply_auto_stretch, background, debayer, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
+use crate::{apply_auto_stretch, background, debayer, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, progress, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
 use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -93,13 +93,20 @@ fn locate(s: &App) {
     });
 }
 
-fn graxpert_step(page: &gtk::Box, s: &App, label: &str, cmd: &'static str, option: &'static str, title: &str) {
+fn graxpert_step(page: &gtk::Box, s: &App, label: &'static str, cmd: &'static str, option: &'static str, title: &str) {
     let g = ui::group(page, "GraXpert AI (apply before stretching)");
     ai_notice(&g, "The AI runs locally on your computer. GraXpert may need internet once to download its model.");
     let (amount, _) = ui::slider(&g, title, (0.0, 100.0, 50.0), 0, || {});
     let run = button(page, label, s, move |s| {
         let (exe, value) = (graxpert_path(), amount.value() / 100.0);
-        edit(s, move |d: &Doc| develop::graxpert(&exe, &d.full, &d.meta, cmd, option, value));
+        if s.editing.get() || s.doc.borrow().is_none() {
+            return edit(s, |_: &Doc| Err::<Img, String>(String::new())); // reports why not
+        }
+        let monitor = progress::open(&s.window, &format!("GraXpert AI · {}", tr(label)));
+        edit(s, move |d: &Doc| {
+            let _close = monitor.finish_on_drop();
+            develop::graxpert(&exe, &d.full, &d.meta, cmd, option, value, &monitor)
+        });
     });
     run.set_label(&format!("{} (AI)", tr(label)));
     button(page, "Locate GraXpert…", s, locate);

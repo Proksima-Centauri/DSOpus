@@ -1,7 +1,7 @@
 //! Star removal with the external StarNet tool. It splits the working image into a starless
 //! image and a stars-only image, saves both, and lets either one be the working image (so
 //! masks and adjustments can be applied to it).
-use crate::{file_busy, i18n::tr, io, make_doc, processing::{Img, Stretch}, steps, toast, ui, App, Doc};
+use crate::{file_busy, i18n::tr, io, make_doc, processing::{Img, Stretch}, progress, steps, toast, ui, App, Doc};
 use adw::prelude::*;
 use gtk::{gio, glib};
 use std::{cell::RefCell, path::{Path, PathBuf}, process::Command, sync::Arc};
@@ -34,7 +34,7 @@ fn executable() -> PathBuf {
 /// Returns (starless, stars). StarNet needs stretched data, so `st` (identity for data that
 /// is stretched already) is applied first and undone afterwards: the results are in the same
 /// space as `img`, and wherever StarNet changes nothing the pixels stay exactly as they were.
-fn separate(exe: &Path, img: &Img, st: Stretch, dir: &Path) -> Result<(Img, Img), String> {
+fn separate(exe: &Path, img: &Img, st: Stretch, dir: &Path, monitor: &progress::Monitor) -> Result<(Img, Img), String> {
     let (w, h) = (img.w, img.h);
     let quantized: Vec<u16> = img.px.iter()
         .flat_map(|p| [0, 1, 2].map(|c| (st.apply(c, p[c]).clamp(0.0, 1.0) * 65535.0).round() as u16))
@@ -56,11 +56,13 @@ fn separate(exe: &Path, img: &Img, st: Stretch, dir: &Path) -> Result<(Img, Img)
     if let Some(folder) = exe.parent().filter(|p| p.is_dir()) {
         command.current_dir(folder);
     }
-    let run = command.output()
+    let (status, log) = monitor.run(&mut command)
         .map_err(|e| tr("Cannot start StarNet ({}). Use “Locate StarNet”.").replace("{}", &e.to_string()))?;
-    if !run.status.success() || !output.exists() {
-        let log = [run.stdout, run.stderr].concat();
-        return Err(String::from_utf8_lossy(&log).lines().last().unwrap_or(tr("StarNet produced no output")).to_owned());
+    if monitor.cancelled() {
+        return Err(tr("Cancelled").into());
+    }
+    if !status.success() || !output.exists() {
+        return Err(if log.is_empty() { tr("StarNet produced no output").into() } else { log });
     }
     let (out, _) = io::load(&output)?;
     if (out.w, out.h) != (w, h) {
@@ -100,12 +102,13 @@ fn run(s: &App) {
     let ext = if d.meta.fits { "fits" } else { "tif" };
     let paths = [source.clone(), free_path(&source, "starless", ext), free_path(&source, "stars", ext)];
     file_busy(s, true);
-    toast(s, tr("Removing stars…"));
+    let monitor = progress::open(&s.window, tr("Removing stars…"));
     let (s, exe) = (s.clone(), executable());
     ui::background(
         move || {
+            let _close = monitor.finish_on_drop();
             let dir = std::env::temp_dir().join(format!("dsopus-starnet-{}", std::process::id()));
-            let result = separate(&exe, &d.full, st, &dir);
+            let result = separate(&exe, &d.full, st, &dir, &monitor);
             let _ = std::fs::remove_dir_all(&dir);
             let (starless, stars) = result?;
             for (img, path) in [(&starless, &paths[1]), (&stars, &paths[2])] {
@@ -225,7 +228,7 @@ mod tests {
         std::fs::write(&exe, "#!/bin/sh\ncp \"$2\" \"$4\"\n").unwrap();
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         let img = Img { w: 8, h: 8, px: (0..64).map(|i| [i as f32 / 100.0; 3]).collect() };
-        let (starless, stars) = separate(&exe, &img, Stretch::default(), &dir.join("work")).unwrap();
+        let (starless, stars) = separate(&exe, &img, Stretch::default(), &dir.join("work"), &Default::default()).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(stars.px.iter().all(|p| p.iter().all(|v| *v < 2e-5)));
         assert!(starless.px.iter().zip(&img.px).all(|(a, b)| (a[0] - b[0]).abs() < 2e-5));

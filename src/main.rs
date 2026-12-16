@@ -14,6 +14,7 @@ mod maskui;
 mod optics;
 mod panel;
 mod processing;
+mod progress;
 #[cfg(test)]
 mod regression;
 mod settings;
