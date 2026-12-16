@@ -1,12 +1,16 @@
-//! Interface language: Polish when the system asks for it (LANGUAGE, LC_ALL, LC_MESSAGES,
-//! LANG), otherwise English. The English text is the key; a missing entry stays English.
+//! Interface language: the one chosen in Settings; when following the system, Polish if it
+//! asks for it (LANGUAGE, LC_ALL, LC_MESSAGES, LANG), otherwise English. The English text is the key; a missing entry stays English.
 //! Translate only what is shown: names used as identifiers stay English in the code.
 use gtk::glib;
 use std::sync::OnceLock;
 
 pub fn tr(text: &str) -> &str {
     static POLISH: OnceLock<bool> = OnceLock::new();
-    let polish = *POLISH.get_or_init(|| glib::language_names().first().is_some_and(|l| l.starts_with("pl")));
+    // Read once: a new choice applies at the next start, so the window never mixes languages.
+    let polish = *POLISH.get_or_init(|| match crate::settings::load().language_code() {
+        Some(code) => code == "pl",
+        None => glib::language_names().first().is_some_and(|l| l.starts_with("pl")),
+    });
     if polish { polish_text(text).unwrap_or(text) } else { text }
 }
 
@@ -72,7 +76,12 @@ fn polish_text(text: &str) -> Option<&'static str> {
         "Wait until processing has finished" => "Poczekaj na zakończenie przetwarzania",
         "Not a valid FITS file" => "To nie jest prawidłowy plik FITS",
         "Unsupported FITS layout" => "Nieobsługiwany układ pliku FITS",
-        "Raw Bayer FITS: debayer or stack it first" => "Surowy FITS z matrycą Bayera: najpierw wykonaj debayer lub stackowanie",
+        "Debayer" => "Debayer",
+        "For raw colour frames, before cropping. FITS files with BAYERPAT are debayered on opening." => "Dla surowych klatek z kamer kolorowych, przed kadrowaniem. Pliki FITS z BAYERPAT są debayerowane przy otwarciu.",
+        "Bayer pattern" => "Układ matrycy Bayera",
+        "Debayer image" => "Wykonaj debayer",
+        "Debayer needs a mono (raw) image" => "Debayer wymaga obrazu monochromatycznego (surowego)",
+        "Unknown Bayer pattern" => "Nieznany układ matrycy Bayera",
         "Truncated FITS file" => "Niepełny plik FITS",
         "Bad size" => "Nieprawidłowy rozmiar",
         "Background extraction: too little image area to fit a model" => "Ekstrakcja tła: za mały obszar obrazu, aby dopasować model",
@@ -262,6 +271,32 @@ fn polish_text(text: &str) -> Option<&'static str> {
         "Green" => "Zielony",
         "Aqua" => "Turkusowy",
         "Purple" => "Fioletowy",
+        "Altair AI" => "Altair AI",
+        "Ask Altair…" => "Zapytaj Altair…",
+        "New chat" => "Nowa rozmowa",
+        "Settings" => "Ustawienia",
+        "Star Removal (StarNet)" => "Usuwanie gwiazd (StarNet)",
+        "Saves a starless and a stars-only file. Pick one below to mask and adjust it." => "Zapisuje plik bez gwiazd i plik z samymi gwiazdami. Wybierz jeden poniżej, aby go maskować i poprawiać.",
+        "StarNet runs locally on your computer." => "StarNet działa lokalnie na Twoim komputerze.",
+        "Original" => "Oryginał",
+        "Starless" => "Bez gwiazd",
+        "Working image" => "Obraz roboczy",
+        "Remove stars (AI)" => "Usuń gwiazdy (AI)",
+        "Locate StarNet…" => "Wskaż StarNet…",
+        "Locate the StarNet executable" => "Wskaż program StarNet",
+        "Cannot start StarNet ({}). Use “Locate StarNet”." => "Nie można uruchomić StarNet ({}). Użyj „Wskaż StarNet”.",
+        "StarNet produced no output" => "StarNet nie utworzył wyniku",
+        "Removing stars…" => "Usuwanie gwiazd…",
+        "Switch the working image back to Original first" => "Najpierw przełącz obraz roboczy na Oryginał",
+        "App mode" => "Tryb aplikacji",
+        "Follow system" => "Jak w systemie",
+        "Light" => "Jasny",
+        "Language" => "Język",
+        "Takes effect after restarting DSOpus" => "Zadziała po ponownym uruchomieniu DSOpus",
+        "Send" => "Wyślij",
+        "Stop" => "Zatrzymaj",
+        "Allow" => "Zezwól",
+        "Deny" => "Odrzuć",
         "Ellipse" => "Elipsa",
         "Rectangle" => "Prostokąt",
         "Linear gradient" => "Gradient liniowy",

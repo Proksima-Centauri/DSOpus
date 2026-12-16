@@ -1,5 +1,5 @@
 //! Left panel: processing steps 1–5 and 7.
-use crate::{apply_auto_stretch, background, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
+use crate::{apply_auto_stretch, background, debayer, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
 use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -58,7 +58,7 @@ fn ai_icon() -> gtk::Label {
 }
 
 /// Says plainly that a tool uses AI.
-fn ai_notice(g: &adw::PreferencesGroup, detail: &str) {
+pub(crate) fn ai_notice(g: &adw::PreferencesGroup, detail: &str) {
     let row = adw::ActionRow::builder().title(tr("This tool uses AI")).subtitle(tr(detail)).subtitle_lines(0).build();
     row.add_prefix(&ai_icon());
     g.add(&row);
@@ -472,6 +472,14 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     // 1. Open, crop, rotate
     let page = &pages[0];
     button(page, "Open…", s, crate::open);
+    let g = ui::group(page, "Debayer");
+    g.set_description(Some(tr("For raw colour frames, before cropping. FITS files with BAYERPAT are debayered on opening.")));
+    let pattern = adw::ComboRow::builder().title(tr("Bayer pattern")).model(&gtk::StringList::new(&debayer::PATTERNS)).build();
+    g.add(&pattern);
+    button(page, "Debayer image", s, move |s| {
+        let p = debayer::PATTERNS[(pattern.selected() as usize).min(3)];
+        edit(s, move |d: &Doc| debayer::image(&d.full, p, d.meta.bottom_up()));
+    });
     button(page, "Auto Crop", s, |s| edit(s, |d: &Doc| Ok(develop::autocrop(&d.full))));
     // Crop mode is explicit: while it is on, dragging edits the frame; otherwise it pans / selects stars.
     let g = ui::group(page, "Crop");

@@ -1,5 +1,9 @@
+mod altair;
+mod altair_tools;
 mod background;
+mod debayer;
 mod denoise;
+mod fitshdr;
 mod develop;
 mod hotpixel;
 mod i18n;
@@ -12,6 +16,8 @@ mod panel;
 mod processing;
 #[cfg(test)]
 mod regression;
+mod settings;
+mod starnet;
 mod steps;
 mod ui;
 mod watermark;
@@ -336,8 +342,11 @@ struct State {
     /// The right-hand widget panel.
     dock: RefCell<Option<Rc<panel::Dock>>>,
     watermark: RefCell<Watermark>,
+    /// The Altair assistant card.
+    altair: RefCell<Option<Rc<altair::Chat>>>,
     /// Hot pixel brush: its button, diameter (image pixels), median radius, the stroke being
     /// painted, strokes waiting to be applied and whether one is being applied.
+    starnet: starnet::Panel,
     hot_toggle: gtk::ToggleButton,
     hot_size: Cell<f32>,
     hot_window: Cell<usize>,
@@ -543,8 +552,14 @@ fn open(s: &App) {
 
 /// Loads `path` as the working image: from the dialog, or from the file manager's "Open with".
 fn open_path(s: &App, path: std::path::PathBuf) {
+    open_path_then(s, path, |_, _| {});
+}
+
+/// `open_path`, reporting the outcome (`Err` = message already shown as a toast) to `done`.
+fn open_path_then(s: &App, path: std::path::PathBuf, done: impl FnOnce(&App, Result<(), String>) + 'static) {
     if s.editing.get() {
-        return toast(s, tr("Wait until processing has finished"));
+        toast(s, tr("Wait until processing has finished"));
+        return done(s, Err("the program is busy processing; try again in a moment".into()));
     }
     file_busy(s, true);
     let s = s.clone();
@@ -559,9 +574,13 @@ fn open_path(s: &App, path: std::path::PathBuf) {
                 if let Some(c) = s.controls.borrow().as_ref() {
                     c.format.set_selected(format);
                 }
-                loaded(&s, d, &name)
+                loaded(&s, d, &name);
+                done(&s, Ok(()));
             }
-            Err(e) => toast(&s, &tr("Open failed: {}").replace("{}", &e)),
+            Err(e) => {
+                toast(&s, &tr("Open failed: {}").replace("{}", &e));
+                done(&s, Err(e));
+            }
         }
     });
 }
@@ -575,6 +594,7 @@ fn loaded(s: &App, d: Doc, name: &str) {
     *s.view.borrow_mut() = None;
     *s.doc.borrow_mut() = Some(Arc::new(d));
     clear_masks(s);
+    starnet::reset(s);
     s.stack.set_visible_child_name("image");
     // Clone the widgets so no borrow is held while their callbacks run.
     let widgets = s.controls.borrow().as_ref().map(|c| (c.stretch.clone(), c.zoom.clone()));
@@ -888,7 +908,7 @@ fn keys(s: &App) {
     keys.connect_key_pressed(move |_, key, _, mods| {
         use gtk::gdk::ModifierType as M;
         // Focused sliders keep their arrow keys; Ctrl / Alt shortcuts pass through.
-        let on_slider = gtk::prelude::GtkWindowExt::focus(&st.window).is_some_and(|w| w.is::<gtk::Scale>() || w.is::<gtk::Text>());
+        let on_slider = gtk::prelude::GtkWindowExt::focus(&st.window).is_some_and(|w| w.is::<gtk::Scale>() || w.is::<gtk::Text>() || w.is::<gtk::TextView>());
         if on_slider || mods.intersects(M::CONTROL_MASK | M::ALT_MASK) {
             return glib::Propagation::Proceed;
         }
@@ -979,7 +999,7 @@ fn build(app: &adw::Application) {
         sel_layer: Default::default(), ui_busy: Default::default(), maskui: Default::default(),
         slot_ui: Default::default(), mask_tool: Default::default(), overlay: Default::default(),
         brush: Cell::new([0.03, 0.5]), painting: Default::default(), dock: Default::default(),
-        watermark: Default::default(),
+        watermark: Default::default(), altair: Default::default(), starnet: Default::default(),
         hot_toggle: gtk::ToggleButton::builder().label(tr("Paint hot pixels")).tooltip_text(tr("Turn the brush on or off")).build(),
         hot_size: Cell::new(12.0), hot_window: Cell::new(2), hot_path: Default::default(), hot_queue: Default::default(),
         hot_busy: Default::default(), cursor: Default::default(),
@@ -1022,7 +1042,7 @@ fn build(app: &adw::Application) {
 
     let mut sliders = Vec::new();
     let g = ui::group(&pages[5], "Fringe Removal");
-    for (name, value) in [("Magenta", 100.0), ("Blue", 100.0), ("Red", 60.0)] {
+    for (name, value) in [("Magenta", 0.0), ("Blue", 0.0), ("Red", 0.0)] {
         sliders.push(ui::slider_with(&g, name, (0.0, 100.0, value), 0, true, changed(&s)));
     }
     let switch = |g: &adw::PreferencesGroup, title: &str, on: bool| {
@@ -1056,6 +1076,7 @@ fn build(app: &adw::Application) {
     let clip = toggle_button("Clipping", "Clipping warning (J): red = white, blue = black", false);
     let (dev, format) = steps::build(&s, &pages);
     let mask_card = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    starnet::build(&s, &mask_card);
     maskui::build(&s, &mask_card);
     maskui::gesture(&s);
     hotpixel::gesture(&s);
@@ -1094,7 +1115,8 @@ fn build(app: &adw::Application) {
     let st = s.clone();
     let (star_zoom, _) = ui::slider(&g, "Preview zoom", (2.0, 32.0, 8.0), 0, move || st.preview.queue_draw());
     *s.controls.borrow_mut() = Some(Controls { sliders, stars_only, original, clip, stretch, linked, zoom, star_zoom, dev, format });
-    panel::build(&s, &right, &inspector, histogram_card, star_card, mask_card);
+    let altair_card = altair::build(&s);
+    panel::build(&s, &right, &inspector, histogram_card, star_card, mask_card, altair_card);
     ui::cap_labels(&left);
     ui::cap_labels(&right);
     let st = s.clone();
@@ -1122,10 +1144,9 @@ fn build(app: &adw::Application) {
     header.pack_start(&toggle("sidebar-show-symbolic", "Tools", &left));
     header.pack_start(&gtk::Button::builder().label(tr("Open")).action_name("win.open").build());
     let menu = gio::Menu::new();
-    menu.append(Some(tr("Open…")), Some("win.open"));
-    menu.append(Some(tr("Save As…")), Some("win.save"));
+    menu.append(Some(tr("Settings")), Some("win.settings"));
     menu.append(Some(tr("About")), Some("win.about"));
-    header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).primary(true).build());
+    header.pack_end(&gtk::MenuButton::builder().child(&gtk::Label::new(Some("•••"))).menu_model(&menu).primary(true).build());
     header.pack_end(&toggle("sidebar-show-right-symbolic", "Widget panel", &right));
     header.pack_end(&gtk::Button::builder().label(tr("Save As")).action_name("win.save").build());
     header.pack_end(&gtk::Button::builder().label(tr("Quick Save")).action_name("win.quick").css_classes(["suggested-action"]).build());
@@ -1146,13 +1167,14 @@ fn build(app: &adw::Application) {
     s.toasts.set_child(Some(&view));
     window.set_content(Some(&s.toasts));
 
-    for name in ["open", "save", "quick", "about"] {
+    for name in ["open", "save", "quick", "settings", "about"] {
         let action = gio::SimpleAction::new(name, None);
         let st = s.clone();
         action.connect_activate(move |_, _| match name {
             "open" => open(&st),
             "save" => save(&st),
             "quick" => quick_save(&st),
+            "settings" => settings::show(&st),
             _ => adw::AboutWindow::builder()
                 .application_name("DSOpus")
                 .application_icon(APP_ID)
@@ -1163,6 +1185,7 @@ fn build(app: &adw::Application) {
         });
         window.add_action(&action);
     }
+    app.set_accels_for_action("win.settings", &["<Ctrl>comma"]);
     app.set_accels_for_action("win.open", &["<Ctrl>o"]);
     app.set_accels_for_action("win.save", &["<Ctrl><Shift>s"]);
     app.set_accels_for_action("win.quick", &["<Ctrl>s"]);
@@ -1172,6 +1195,7 @@ fn build(app: &adw::Application) {
     crop_gesture(&s);
     keys(&s);
     ui::load_css();
+    settings::apply_theme(settings::load().theme);
     gtk::Window::set_default_icon_name(APP_ID);
     window.present();
     CURRENT.with(|c| *c.borrow_mut() = Some(s));
