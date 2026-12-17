@@ -1,5 +1,6 @@
 mod altair;
 mod altair_tools;
+mod analysis_window;
 mod analyzer;
 mod background;
 mod debayer;
@@ -1146,6 +1147,7 @@ fn build(app: &adw::Application) {
     header.pack_start(&toggle("sidebar-show-symbolic", "Tools", &left));
     header.pack_start(&gtk::Button::builder().label(tr("Open")).action_name("win.open").build());
     let menu = gio::Menu::new();
+    menu.append(Some(tr("Analyze Image")), Some("win.analyze"));
     menu.append(Some(tr("Settings")), Some("win.settings"));
     menu.append(Some(tr("About")), Some("win.about"));
     header.pack_end(&gtk::MenuButton::builder().child(&gtk::Label::new(Some("•••"))).menu_model(&menu).primary(true).build());
@@ -1169,13 +1171,14 @@ fn build(app: &adw::Application) {
     s.toasts.set_child(Some(&view));
     window.set_content(Some(&s.toasts));
 
-    for name in ["open", "save", "quick", "settings", "about"] {
+    for name in ["open", "save", "quick", "analyze", "settings", "about"] {
         let action = gio::SimpleAction::new(name, None);
         let st = s.clone();
         action.connect_activate(move |_, _| match name {
             "open" => open(&st),
             "save" => save(&st),
             "quick" => quick_save(&st),
+            "analyze" => analysis_window::open(&st),
             "settings" => settings::show(&st),
             _ => adw::AboutWindow::builder()
                 .application_name("DSOpus")

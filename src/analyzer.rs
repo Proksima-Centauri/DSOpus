@@ -11,7 +11,8 @@
 //! * Noise comes from differences of neighbouring pixels, so gradients and nebulosity do
 //!   not inflate it. It assumes uncorrelated noise: debayered, resampled or denoised data
 //!   read lower than the true value.
-// Nothing calls the analyzer yet outside its tests.
+// The analysis window does not show every statistic yet (min, mean, standard deviation,
+// median, MAD), so those fields are computed but may go unread outside the tests.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use crate::{processing::Img, Doc};
