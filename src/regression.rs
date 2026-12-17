@@ -1,6 +1,7 @@
 //! Regression tests for Texture, Clarity, Dehaze, stretching and the watermark. They go
 //! through the same load / preview / export functions as the app.
 use crate::{
+    analyzer::{self, Options},
     bake_stretch, crop_margin, develop::{develop, Dev, Scene},
     export_image, hotpixel::{self, Stroke}, io, load_doc, local, make_doc, mask,
     processing::{Img, Params, Stretch},
@@ -532,4 +533,24 @@ fn brush_keeps_a_wide_star_whose_halo_touches_a_trail() {
         assert!((out.px[n][0] - clean.px[n][0]).abs() < 0.02, "({x}, {y}): {} {}", out.px[n][0], clean.px[n][0]);
     }
     assert!((out.px[60 * 160 + 80][0] - expected(80, 60)).abs() < 0.02, "trail left");
+}
+
+// ------------------------------------------------------------------------- analyzer
+
+#[test]
+fn analyzer_reads_the_full_image_not_the_proxy() {
+    // Three times the proxy width, so a lone hot pixel is averaged away in the preview.
+    let (w, h) = (PROXY * 3, 120);
+    let mut source = img(w, h, |x, y| 0.2 + 0.01 * noise(y * w + x));
+    source.px[60 * w + 1234] = [1.0; 3];
+    let d = doc(&source);
+    assert_eq!(d.factor, 3);
+    let full = analyzer::analyze_doc(&d, &Options::default()).unwrap();
+    assert_eq!((full.width, full.height), (w, h));
+    assert_eq!(full.pixels.valid, w * h);
+    assert_eq!(full.luminance.max, 1.0);
+    // The proxy is a smaller picture in which the pixel is gone.
+    let seen = analyzer::analyze(&d.proxy, &Options::default()).unwrap();
+    assert_eq!(seen.pixels.total, d.proxy.w * d.proxy.h);
+    assert!(seen.luminance.max < 0.5, "{}", seen.luminance.max);
 }

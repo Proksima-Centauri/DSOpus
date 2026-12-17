@@ -1,5 +1,6 @@
 mod altair;
 mod altair_tools;
+mod analyzer;
 mod background;
 mod debayer;
 mod denoise;

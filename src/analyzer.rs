@@ -1,0 +1,627 @@
+//! HDR Image Analyzer: measurements of the full-resolution working image. Independent of
+//! the GUI, and it only reports numbers; deciding what to do with them comes later.
+//!
+//! Values are read as they are stored (normalised, normally linear), without any stretch.
+//!
+//! * A pixel with a NaN or infinite sample is *invalid*; a region of exact zeros connected
+//!   to the image border is *empty* (stacking or rotation canvas). Neither enters the
+//!   statistics. Zeros inside the picture are data: black clipping or dead pixels.
+//! * Percentiles, median and MAD are exact (from sorted samples, not from the histogram).
+//!   That costs one temporary `f32` per pixel.
+//! * Noise comes from differences of neighbouring pixels, so gradients and nebulosity do
+//!   not inflate it. It assumes uncorrelated noise: debayered, resampled or denoised data
+//!   read lower than the true value.
+// Nothing calls the analyzer yet outside its tests.
+#![cfg_attr(not(test), allow(dead_code))]
+
+use crate::{processing::Img, Doc};
+use rayon::prelude::*;
+use std::sync::Arc;
+
+/// Histogram bins over 0..1. Bin `i` is centred on `i / 65535`: one bin per 16-bit level.
+pub const BINS: usize = 65536;
+/// The percentiles (in percent) reported in `ChannelStats::percentiles`, in this order.
+pub const PERCENTILES: [f64; 10] = [0.1, 1.0, 5.0, 25.0, 50.0, 75.0, 95.0, 99.0, 99.9, 99.99];
+/// Turns the MAD of normally distributed data into its standard deviation.
+pub const MAD_TO_SIGMA: f64 = 1.482_602_218_505_602;
+
+/// Tolerance of the clipping tests: half a 16-bit step.
+const HALF_STEP: f32 = 0.5 / 65535.0;
+/// Samples needed at the maximum before it counts as a flat top.
+const PLATEAU: usize = 16;
+/// Side of the background tiles.
+const TILE: usize = 64;
+/// Valid pixels (and neighbour pairs) a tile needs to be measured.
+const TILE_MIN: usize = 16;
+
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    /// Sensor saturation level in the image's normalised units, if known (for example
+    /// `SATURATE` divided by the file's scale). Float FITS data normalised by its own
+    /// maximum always reaches 1.0, so 1.0 is not assumed.
+    pub saturation: Option<f32>,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct PixelCounts {
+    pub total: usize,
+    /// Pixels the statistics are computed from.
+    pub valid: usize,
+    pub empty: usize,
+    /// Pixels with at least one NaN or infinite sample.
+    pub invalid: usize,
+    pub nan_samples: usize,
+    pub infinite_samples: usize,
+}
+
+/// Counts among the valid samples of one channel.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Clipping {
+    pub negative: usize,
+    /// Exactly zero, inside the picture.
+    pub zero: usize,
+    pub above_one: usize,
+    /// At or above `Options::saturation`; `None` if that is unknown.
+    pub saturated: Option<usize>,
+    /// Samples within half a 16-bit step of the channel's maximum.
+    pub at_max: usize,
+    /// Many samples pile up at a maximum above the median: a likely clipping level.
+    /// A hint, not proof.
+    pub flat_top: bool,
+}
+
+#[derive(Clone)]
+pub struct ChannelStats {
+    pub min: f32,
+    pub max: f32,
+    pub mean: f64,
+    /// Population standard deviation.
+    pub std_dev: f64,
+    pub median: f64,
+    /// Median absolute deviation from the median, unscaled.
+    pub mad: f64,
+    /// Linear interpolation between the closest ranks, in the order of `PERCENTILES`.
+    pub percentiles: [f64; PERCENTILES.len()],
+    /// `BINS` counts over 0..1; samples outside are only in `below` and `above`.
+    pub histogram: Vec<u32>,
+    pub below: usize,
+    pub above: usize,
+    pub clipping: Clipping,
+}
+
+/// Sky estimate from the darkest quarter of the tiles. Arrays are [R, G, B, luminance].
+#[derive(Clone, Copy, Debug)]
+pub struct Background {
+    pub level: [f64; 4],
+    /// Standard deviation of the pixel noise.
+    pub noise: [f64; 4],
+    /// 95th minus 5th percentile of the tile luminance medians: gradients and large objects.
+    pub spread: f64,
+    pub tiles_used: usize,
+    pub tiles_total: usize,
+}
+
+/// Luminance signal above the background, in units of the background noise.
+#[derive(Clone, Copy, Debug)]
+pub struct DynamicRange {
+    /// Up to the 99.99th percentile, so that single hot pixels do not decide.
+    pub ratio: f64,
+    /// Up to the maximum.
+    pub peak_ratio: f64,
+    /// `log2(ratio)`.
+    pub stops: f64,
+    /// `20 log10(ratio)`.
+    pub decibels: f64,
+}
+
+#[derive(Clone)]
+pub struct Analysis {
+    pub width: usize,
+    pub height: usize,
+    /// R = G = B in every valid pixel.
+    pub mono: bool,
+    pub pixels: PixelCounts,
+    /// R, G, B.
+    pub channels: [ChannelStats; 3],
+    /// Rec. 709 weights, on the values as stored.
+    pub luminance: ChannelStats,
+    /// `None` if no tile has enough valid neighbouring pixels.
+    pub background: Option<Background>,
+    /// `None` without a background, noise or signal above it.
+    pub dynamic_range: Option<DynamicRange>,
+    /// Pixels with at least one / all three channels saturated; `None` if unknown.
+    pub clipped_any: Option<usize>,
+    pub clipped_all: Option<usize>,
+}
+
+fn luminance([r, g, b]: [f32; 3]) -> f32 {
+    // Exact for greys: the weights do not add up to precisely one in f32.
+    if r == g && g == b {
+        r
+    } else {
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+}
+
+/// Plane 0..=2 is a channel, 3 is luminance.
+fn sample(p: [f32; 3], plane: usize) -> f32 {
+    if plane < 3 { p[plane] } else { luminance(p) }
+}
+
+fn finite(p: &[f32; 3]) -> bool {
+    p.iter().all(|v| v.is_finite())
+}
+
+/// Marks the zero pixels reachable from the border through zero pixels.
+fn empty_region(img: &Img) -> Vec<bool> {
+    let (w, h) = (img.w, img.h);
+    let mut empty = vec![false; w * h];
+    let mut stack = Vec::new();
+    let mut visit = |i: usize, stack: &mut Vec<usize>| {
+        if !empty[i] && img.px[i] == [0.0; 3] {
+            empty[i] = true;
+            stack.push(i);
+        }
+    };
+    for x in 0..w {
+        visit(x, &mut stack);
+        visit((h - 1) * w + x, &mut stack);
+    }
+    for y in 0..h {
+        visit(y * w, &mut stack);
+        visit(y * w + w - 1, &mut stack);
+    }
+    while let Some(i) = stack.pop() {
+        let (x, y) = (i % w, i / w);
+        if x > 0 {
+            visit(i - 1, &mut stack);
+        }
+        if x + 1 < w {
+            visit(i + 1, &mut stack);
+        }
+        if y > 0 {
+            visit(i - w, &mut stack);
+        }
+        if y + 1 < h {
+            visit(i + w, &mut stack);
+        }
+    }
+    empty
+}
+
+fn sort(v: &mut [f32]) {
+    v.par_sort_unstable_by(f32::total_cmp);
+}
+
+/// Percentile `p` (0..100) of sorted, non-empty data.
+fn percentile(sorted: &[f32], p: f64) -> f64 {
+    let rank = p / 100.0 * (sorted.len() - 1) as f64;
+    let i = rank.floor() as usize;
+    let (a, b) = (sorted[i] as f64, sorted[(i + 1).min(sorted.len() - 1)] as f64);
+    a + (b - a) * (rank - i as f64)
+}
+
+/// Median of non-empty data, reordering it. Equal to `percentile(sorted, 50.0)`, but only
+/// selects the middle values instead of sorting everything.
+fn median(v: &mut [f32]) -> f64 {
+    let n = v.len();
+    let (_, &mut low, rest) = v.select_nth_unstable_by((n - 1) / 2, f32::total_cmp);
+    if n % 2 == 1 {
+        return low as f64;
+    }
+    let high = rest.iter().copied().min_by(f32::total_cmp).unwrap_or(low);
+    (low as f64 + high as f64) / 2.0
+}
+
+/// Median and MAD; `v` is left holding the deviations from the median.
+fn median_mad(v: &mut [f32]) -> (f64, f64) {
+    let centre = median(v);
+    v.par_iter_mut().for_each(|x| *x = (*x as f64 - centre).abs() as f32);
+    (centre, median(v))
+}
+
+/// Sum in fixed chunks, so that the result does not depend on the thread scheduling.
+fn sum(v: &[f32], f: impl Fn(f64) -> f64 + Sync) -> f64 {
+    let parts: Vec<f64> = v.par_chunks(1 << 16).map(|c| c.iter().map(|&x| f(x as f64)).sum()).collect();
+    parts.iter().sum()
+}
+
+/// `v`: the valid samples of one plane, not empty. It is reordered and overwritten.
+fn channel_stats(v: &mut [f32], saturation: Option<f32>) -> ChannelStats {
+    sort(v);
+    let n = v.len();
+    let (min, max) = (v[0], v[n - 1]);
+    let mean = sum(v, |x| x) / n as f64;
+    let std_dev = (sum(v, |x| (x - mean) * (x - mean)) / n as f64).sqrt();
+    let percentiles = PERCENTILES.map(|p| percentile(v, p));
+    let middle = percentile(v, 50.0);
+
+    // Counts from the sorted order: `first(t)` = number of samples below `t`.
+    let first = |t: f32| v.partition_point(|&x| x < t);
+    let up_to = |t: f32| v.partition_point(|&x| x <= t);
+    let (below, above) = (first(0.0), n - up_to(1.0));
+    let at_max = n - first(max - HALF_STEP);
+    let clipping = Clipping {
+        negative: below,
+        zero: up_to(0.0) - below,
+        above_one: above,
+        saturated: saturation.map(|s| n - first(s - HALF_STEP)),
+        at_max,
+        flat_top: at_max >= PLATEAU && max > 0.0 && max as f64 > middle + HALF_STEP as f64,
+    };
+    let mut histogram = vec![0u32; BINS];
+    for &x in &v[below..n - above] {
+        histogram[(x * (BINS - 1) as f32 + 0.5) as usize] += 1;
+    }
+
+    let mad = median_mad(v).1;
+    ChannelStats { min, max, mean, std_dev, median: middle, mad, percentiles, histogram, below, above, clipping }
+}
+
+/// Median and noise, each for [R, G, B, luminance].
+type Tile = ([f64; 4], [f64; 4]);
+
+/// `None` if too little of the tile is valid.
+fn measure_tile(img: &Img, valid: &[bool], tx: usize, ty: usize) -> Option<Tile> {
+    let (x1, y1) = ((tx + TILE).min(img.w), (ty + TILE).min(img.h));
+    let (mut level, mut noise) = ([0.0; 4], [0.0; 4]);
+    for plane in 0..4 {
+        let mut values = Vec::with_capacity(TILE * TILE);
+        let mut steps = Vec::with_capacity(TILE * TILE);
+        for y in ty..y1 {
+            for x in tx..x1 {
+                let i = y * img.w + x;
+                if !valid[i] {
+                    continue;
+                }
+                let v = sample(img.px[i], plane);
+                values.push(v);
+                if x + 1 < x1 && valid[i + 1] {
+                    steps.push(sample(img.px[i + 1], plane) - v);
+                }
+            }
+        }
+        if values.len() < TILE_MIN || steps.len() < TILE_MIN {
+            return None;
+        }
+        level[plane] = median(&mut values);
+        // The difference of two noisy pixels has sqrt(2) times the noise of one. Taking the
+        // MAD about the median step removes a linear gradient.
+        noise[plane] = MAD_TO_SIGMA * median_mad(&mut steps).1 / std::f64::consts::SQRT_2;
+    }
+    Some((level, noise))
+}
+
+fn background(img: &Img, valid: &[bool]) -> Option<Background> {
+    let origins: Vec<(usize, usize)> =
+        (0..img.h).step_by(TILE).flat_map(|y| (0..img.w).step_by(TILE).map(move |x| (x, y))).collect();
+    let mut tiles: Vec<_> = origins.par_iter().filter_map(|&(x, y)| measure_tile(img, valid, x, y)).collect();
+    if tiles.is_empty() {
+        return None;
+    }
+    tiles.sort_by(|a, b| a.0[3].total_cmp(&b.0[3]));
+    let levels: Vec<f32> = tiles.iter().map(|t| t.0[3] as f32).collect();
+    let spread = percentile(&levels, 95.0) - percentile(&levels, 5.0);
+    let dark = &tiles[..tiles.len().div_ceil(4)];
+    let typical = |f: &dyn Fn(&Tile) -> f64| median(&mut dark.iter().map(|t| f(t) as f32).collect::<Vec<_>>());
+    Some(Background {
+        level: std::array::from_fn(|c| typical(&|t| t.0[c])),
+        noise: std::array::from_fn(|c| typical(&|t| t.1[c])),
+        spread,
+        tiles_used: dark.len(),
+        tiles_total: tiles.len(),
+    })
+}
+
+fn dynamic_range(lum: &ChannelStats, bg: &Background) -> Option<DynamicRange> {
+    let (floor, noise) = (bg.level[3], bg.noise[3]);
+    let signal = lum.percentiles[PERCENTILES.len() - 1] - floor;
+    if noise <= 0.0 || signal <= 0.0 {
+        return None;
+    }
+    let ratio = signal / noise;
+    Some(DynamicRange {
+        ratio,
+        peak_ratio: (lum.max as f64 - floor) / noise,
+        stops: ratio.log2(),
+        decibels: 20.0 * ratio.log10(),
+    })
+}
+
+/// `None` if the image has no valid pixel or its buffer does not match its size.
+pub fn analyze(img: &Img, options: &Options) -> Option<Analysis> {
+    let total = img.w.checked_mul(img.h)?;
+    if total == 0 || img.px.len() != total {
+        return None;
+    }
+    let saturation = options.saturation.filter(|s| s.is_finite() && *s > 0.0);
+    let empty = empty_region(img);
+    let valid: Vec<bool> = img.px.par_iter().zip(&empty).map(|(p, &e)| !e && finite(p)).collect();
+    let count = |f: fn(f32) -> bool| img.px.par_iter().map(|p| p.iter().filter(|v| f(**v)).count()).sum::<usize>();
+    let pixels = PixelCounts {
+        total,
+        valid: valid.par_iter().filter(|v| **v).count(),
+        empty: empty.par_iter().filter(|v| **v).count(),
+        invalid: img.px.par_iter().filter(|p| !finite(p)).count(),
+        nan_samples: count(f32::is_nan),
+        infinite_samples: count(f32::is_infinite),
+    };
+    if pixels.valid == 0 {
+        return None;
+    }
+    let good = || img.px.par_iter().zip(&valid).filter(|(_, v)| **v).map(|(p, _)| *p);
+    let mono = good().all(|[r, g, b]| r == g && g == b);
+
+    // One plane at a time, to keep the temporary memory at one value per pixel.
+    let stats = |plane: usize| {
+        let mut values: Vec<f32> = good().map(|p| sample(p, plane)).collect();
+        channel_stats(&mut values, saturation)
+    };
+    let (channels, lum) = if mono {
+        let s = stats(0);
+        ([s.clone(), s.clone(), s.clone()], s)
+    } else {
+        ([stats(0), stats(1), stats(2)], stats(3))
+    };
+
+    let clipped = |all: bool| {
+        saturation.map(|s| {
+            let at = move |v: &f32| *v >= s - HALF_STEP;
+            good().filter(|p| if all { p.iter().all(at) } else { p.iter().any(at) }).count()
+        })
+    };
+    let background = background(img, &valid);
+    let dynamic_range = background.as_ref().and_then(|b| dynamic_range(&lum, b));
+    Some(Analysis {
+        width: img.w,
+        height: img.h,
+        mono,
+        pixels,
+        dynamic_range,
+        background,
+        clipped_any: clipped(false),
+        clipped_all: clipped(true),
+        channels,
+        luminance: lum,
+    })
+}
+
+/// Analyses the full-resolution pixels of a working image, never its preview proxy
+/// (`Doc::proxy` is a box-averaged copy: it loses hot pixels and lowers the noise).
+pub fn analyze_doc(doc: &Doc, options: &Options) -> Option<Analysis> {
+    analyze(&doc.full, options)
+}
+
+/// `analyze_doc` off the UI thread; `done` runs back on it. Takes a shared handle, so the
+/// image is not copied and later edits of the working image do not disturb the analysis.
+pub fn analyze_in_background(doc: Arc<Doc>, options: Options, done: impl FnOnce(Option<Analysis>) + 'static) {
+    crate::ui::background(move || analyze_doc(&doc, &options), done);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn grey(w: usize, h: usize, f: impl Fn(usize, usize) -> f32) -> Img {
+        Img { w, h, px: (0..w * h).map(|i| [f(i % w, i / w); 3]).collect() }
+    }
+
+    fn run(img: &Img) -> Analysis {
+        analyze(img, &Options::default()).expect("valid image")
+    }
+
+    fn close(a: f64, b: f64, tolerance: f64) {
+        assert!((a - b).abs() <= tolerance, "{a} != {b} (tolerance {tolerance})");
+    }
+
+    /// Deterministic standard normal noise (SplitMix64 and Box-Muller).
+    fn gauss(i: usize) -> f64 {
+        let uniform = |n: u64| {
+            let mut z = n.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f64 / (1u64 << 53) as f64
+        };
+        let n = i as u64 * 2;
+        (-2.0 * (1.0 - uniform(n)).ln()).sqrt() * (std::f64::consts::TAU * uniform(n + 1)).cos()
+    }
+
+    #[test]
+    fn ramp_has_known_statistics() {
+        // 0.001, 0.002, ... 0.101
+        let s = run(&grey(101, 1, |x, _| (x + 1) as f32 / 1000.0)).luminance;
+        close(s.min as f64, 0.001, 1e-9);
+        close(s.max as f64, 0.101, 1e-8);
+        close(s.mean, 0.051, 1e-8);
+        close(s.median, 0.051, 1e-8);
+        close(s.mad, 0.025, 1e-8);
+        close(s.std_dev, 850f64.sqrt() / 1000.0, 1e-8);
+        for (p, v) in PERCENTILES.iter().zip(s.percentiles) {
+            close(v, 0.001 + p / 1000.0, 1e-8);
+        }
+    }
+
+    #[test]
+    fn even_counts_interpolate() {
+        let s = run(&grey(4, 1, |x, _| [0.4, 0.1, 0.3, 0.2][x])).luminance;
+        close(s.median, 0.25, 1e-7);
+        close(s.mad, 0.1, 1e-7);
+        close(s.percentiles[3], 0.175, 1e-7);
+        assert_eq!(median_mad(&mut [1.0, 2.0, 3.0, 4.0, 100.0]), (3.0, 1.0));
+    }
+
+    #[test]
+    fn selection_matches_sorting() {
+        for n in [1, 2, 5, 100, 1001] {
+            let v: Vec<f32> = (0..n).map(|i| gauss(i) as f32).collect();
+            let mut sorted = v.clone();
+            sort(&mut sorted);
+            assert_eq!(median(&mut v.clone()), percentile(&sorted, 50.0), "{n}");
+        }
+    }
+
+    #[test]
+    fn channels_and_luminance_are_separate() {
+        let a = run(&Img { w: 100, h: 80, px: vec![[0.2, 0.4, 0.6]; 8000] });
+        assert!(!a.mono);
+        assert_eq!((a.width, a.height), (100, 80));
+        for (c, v) in [0.2, 0.4, 0.6].into_iter().enumerate() {
+            close(a.channels[c].median, v, 1e-7);
+            assert_eq!((a.channels[c].mad, a.channels[c].std_dev), (0.0, 0.0));
+            assert!(!a.channels[c].clipping.flat_top);
+        }
+        close(a.luminance.median, 0.2126 * 0.2 + 0.7152 * 0.4 + 0.0722 * 0.6, 1e-7);
+        // No noise: no dynamic range, and no division by zero.
+        assert!(a.dynamic_range.is_none());
+        assert_eq!(a.background.unwrap().noise, [0.0; 4]);
+    }
+
+    #[test]
+    fn histogram_keeps_every_16_bit_level() {
+        let a = run(&grey(256, 256, |x, y| (y * 256 + x) as f32 / 65535.0));
+        // The single zero is in the corner, so it is empty canvas.
+        assert!(a.mono);
+        assert_eq!((a.pixels.empty, a.pixels.valid), (1, 65535));
+        let h = &a.luminance.histogram;
+        assert_eq!(h.len(), BINS);
+        assert_eq!(h[0], 0);
+        assert!(h[1..].iter().all(|&n| n == 1));
+    }
+
+    #[test]
+    fn invalid_samples_are_counted_and_left_out() {
+        let mut img = grey(20, 20, |_, _| 0.5);
+        img.px[0] = [f32::NAN, 0.5, 0.5];
+        img.px[1] = [f32::INFINITY, f32::NEG_INFINITY, 0.5];
+        img.px[2] = [f32::NAN; 3];
+        let a = run(&img);
+        let p = a.pixels;
+        assert_eq!((p.total, p.valid, p.invalid, p.empty), (400, 397, 3, 0));
+        assert_eq!((p.nan_samples, p.infinite_samples), (4, 2));
+        for s in a.channels.iter().chain([&a.luminance]) {
+            assert_eq!((s.min, s.max, s.mean, s.median), (0.5, 0.5, 0.5, 0.5));
+        }
+    }
+
+    #[test]
+    fn empty_canvas_differs_from_black_pixels() {
+        let mut img = grey(32, 32, |x, y| if x.min(y) < 4 || x.max(y) >= 28 { 0.0 } else { 0.3 });
+        img.px[16 * 32 + 16] = [0.0; 3];
+        let a = run(&img);
+        assert_eq!((a.pixels.empty, a.pixels.valid), (32 * 32 - 24 * 24, 24 * 24));
+        assert_eq!(a.channels[0].clipping.zero, 1);
+        assert_eq!(a.channels[0].min, 0.0);
+    }
+
+    #[test]
+    fn clipping_with_a_known_saturation_level() {
+        let mut img = grey(100, 100, |x, _| 0.1 + x as f32 * 0.001);
+        for p in &mut img.px[..50] {
+            p[0] = 0.9; // red only
+        }
+        for p in &mut img.px[50..70] {
+            *p = [0.9; 3];
+        }
+        img.px[100] = [-0.01, 0.2, 0.2];
+        img.px[101] = [0.2, 1.5, 0.2];
+        let a = analyze(&img, &Options { saturation: Some(0.9) }).unwrap();
+        let [r, g, b] = [0, 1, 2].map(|c| a.channels[c].clipping);
+        assert_eq!((r.saturated, g.saturated, b.saturated), (Some(70), Some(21), Some(20)));
+        assert_eq!((r.negative, r.zero, g.above_one), (1, 0, 1));
+        assert!(r.flat_top && r.at_max == 70 && !g.flat_top);
+        assert_eq!((a.clipped_any, a.clipped_all), (Some(71), Some(20)));
+        assert_eq!((a.channels[0].below, a.channels[1].above), (1, 1));
+        let inside: u32 = a.channels[1].histogram.iter().sum();
+        assert_eq!(inside as usize, a.pixels.valid - 1);
+    }
+
+    #[test]
+    fn unknown_saturation_is_not_guessed() {
+        // As float data normalised by one hot pixel.
+        let mut img = grey(100, 100, |x, _| 0.001 + x as f32 * 1e-5);
+        img.px[5050] = [1.0; 3];
+        let a = run(&img);
+        let c = a.luminance.clipping;
+        assert_eq!((c.saturated, a.clipped_any, c.at_max, c.flat_top), (None, None, 1, false));
+        // A nonsense level counts as unknown.
+        let a = analyze(&img, &Options { saturation: Some(f32::NAN) }).unwrap();
+        assert_eq!(a.clipped_any, None);
+    }
+
+    #[test]
+    fn noise_and_background_of_gaussian_sky() {
+        let (level, sigma) = (0.1, 0.01);
+        let a = run(&grey(512, 512, |x, y| (level + sigma * gauss(y * 512 + x)) as f32));
+        let s = &a.luminance;
+        close(s.median, level, 1e-4);
+        close(s.std_dev, sigma, 0.01 * sigma);
+        close(s.mad * MAD_TO_SIGMA, sigma, 0.02 * sigma);
+        // Percentiles of a normal distribution.
+        close(s.percentiles[1], level - 2.3263 * sigma, 0.05 * sigma);
+        close(s.percentiles[7], level + 2.3263 * sigma, 0.05 * sigma);
+        let bg = a.background.unwrap();
+        assert_eq!((bg.tiles_used, bg.tiles_total), (16, 64));
+        close(bg.level[3], level, 0.1 * sigma);
+        close(bg.noise[3], sigma, 0.03 * sigma);
+    }
+
+    #[test]
+    fn gradient_and_stars_do_not_inflate_the_noise() {
+        let sigma = 0.002;
+        let a = run(&grey(512, 512, |x, y| {
+            let star = if x % 61 < 3 && y % 53 < 3 { 0.6 } else { 0.0 };
+            (0.05 + 0.1 * x as f64 / 512.0 + star + sigma * gauss(y * 512 + x)) as f32
+        }));
+        let bg = a.background.unwrap();
+        close(bg.noise[3], sigma, 0.05 * sigma);
+        assert!(a.luminance.std_dev > 10.0 * sigma);
+        // The darkest quarter of the tiles is the left end of the gradient.
+        close(bg.level[3], 0.05 + 0.1 * 64.0 / 512.0, 0.002);
+        close(bg.spread, 0.1 * 7.0 / 8.0, 0.005);
+    }
+
+    #[test]
+    fn dynamic_range_of_a_known_signal() {
+        let sigma = 0.001;
+        // 1 % of the pixels at 0.9, well above the 0.01 % the range ignores.
+        let a = run(&grey(500, 400, |x, y| {
+            if x % 10 == 5 && y % 10 == 5 { 0.9 } else { (0.1 + sigma * gauss(y * 500 + x)) as f32 }
+        }));
+        let d = a.dynamic_range.unwrap();
+        close(d.ratio, 0.8 / sigma, 0.04 * 0.8 / sigma);
+        close(d.peak_ratio, d.ratio, 1e-6);
+        close(d.stops, d.ratio.log2(), 1e-12);
+        close(d.decibels, 20.0 * d.ratio.log10(), 1e-12);
+    }
+
+    #[test]
+    fn unusable_and_tiny_images() {
+        let none = |img: Img| analyze(&img, &Options::default()).is_none();
+        assert!(none(grey(16, 16, |_, _| 0.0)));
+        assert!(none(grey(8, 8, |_, _| f32::NAN)));
+        assert!(none(Img { w: 0, h: 0, px: vec![] }));
+        assert!(none(Img { w: 4, h: 4, px: vec![[0.5; 3]; 3] }));
+        let a = run(&grey(1, 1, |_, _| 0.5));
+        assert_eq!((a.luminance.median, a.luminance.mad), (0.5, 0.0));
+        assert!(a.background.is_none() && a.dynamic_range.is_none());
+    }
+
+    #[test]
+    fn repeated_runs_are_identical() {
+        let img = grey(700, 300, |x, y| (0.2 + 0.05 * gauss(y * 700 + x)) as f32);
+        let (a, b) = (run(&img).luminance, run(&img).luminance);
+        assert_eq!((a.mean, a.std_dev, a.median, a.mad), (b.mean, b.std_dev, b.median, b.mad));
+    }
+
+    /// Timing on a 24 Mpx colour frame: `cargo test --release -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn full_size_timing() {
+        let (w, h) = (6000, 4000);
+        let px = (0..w * h).into_par_iter().map(|i| [0, 1, 2].map(|c| (0.1 + 0.01 * gauss(i * 3 + c)) as f32)).collect();
+        let img = Img { w, h, px };
+        let start = std::time::Instant::now();
+        run(&img);
+        println!("24 Mpx RGB: {:.2?}", start.elapsed());
+    }
+}
