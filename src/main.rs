@@ -22,6 +22,7 @@ mod regression;
 mod settings;
 mod starnet;
 mod steps;
+mod stretch_curves;
 mod ui;
 mod watermark;
 
