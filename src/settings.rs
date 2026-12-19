@@ -1,17 +1,21 @@
 //! App settings (appearance and language): stored in the config folder, edited in a dialog.
 use crate::{i18n::tr, App};
 use adw::prelude::*;
-use gtk::{gdk, glib};
+use gtk::glib;
 
 /// Saved names, in the order of the choices in the dialog.
-const THEMES: [&str; 4] = ["system", "fusion", "graphite", "light"];
+const THEMES: [&str; 5] = ["system", "fusion", "graphite", "light", "dsopus"];
 const LANGUAGES: [&str; 3] = ["system", "pl", "en"];
 
 /// Indices into `THEMES` and `LANGUAGES`; 0 (the default) follows the system.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Settings {
     pub theme: usize,
     pub language: usize,
+}
+
+impl Default for Settings {
+    fn default() -> Self { Self { theme: 0, language: 0 } }
 }
 
 impl Settings {
@@ -44,7 +48,10 @@ fn config() -> std::path::PathBuf {
 }
 
 pub fn load() -> Settings {
-    Settings::parse(&std::fs::read_to_string(config()).unwrap_or_default())
+    std::fs::read_to_string(config()).map_or(
+        Settings { theme: 4, language: 0 },
+        |text| Settings::parse(&text),
+    )
 }
 
 fn save(s: Settings) -> std::io::Result<()> {
@@ -52,46 +59,9 @@ fn save(s: Settings) -> std::io::Result<()> {
     std::fs::write(config(), s.text())
 }
 
-/// Named libadwaita colours replaced by the two custom dark themes.
-fn palette(theme: usize) -> &'static str {
-    match THEMES[theme] {
-        // The colours of Qt's Fusion style in its usual dark palette.
-        "fusion" => "
-            @define-color window_bg_color #353535;    @define-color window_fg_color #eeeeee;
-            @define-color view_bg_color #2a2a2a;      @define-color view_fg_color #eeeeee;
-            @define-color headerbar_bg_color #353535; @define-color headerbar_fg_color #eeeeee;
-            @define-color card_bg_color #404040;      @define-color card_fg_color #eeeeee;
-            @define-color popover_bg_color #404040;   @define-color dialog_bg_color #353535;
-            @define-color accent_bg_color #2a82da;    @define-color accent_color #64aef5;",
-        // Neutral, low-contrast greys with a muted accent.
-        "graphite" => "
-            @define-color window_bg_color #1f2023;    @define-color window_fg_color #d6d7da;
-            @define-color view_bg_color #18191b;      @define-color view_fg_color #d6d7da;
-            @define-color headerbar_bg_color #27282c; @define-color headerbar_fg_color #d6d7da;
-            @define-color card_bg_color #2b2d31;      @define-color card_fg_color #d6d7da;
-            @define-color popover_bg_color #2b2d31;   @define-color dialog_bg_color #222326;
-            @define-color accent_bg_color #6b7280;    @define-color accent_color #b4bac6;",
-        _ => "",
-    }
-}
-
 /// Switches the appearance at once.
-pub fn apply_theme(theme: usize) {
-    thread_local! {
-        static CSS: gtk::CssProvider = {
-            let css = gtk::CssProvider::new();
-            if let Some(display) = gdk::Display::default() {
-                gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-            }
-            css
-        };
-    }
-    adw::StyleManager::default().set_color_scheme(match THEMES[theme] {
-        "fusion" | "graphite" => adw::ColorScheme::ForceDark,
-        "light" => adw::ColorScheme::ForceLight,
-        _ => adw::ColorScheme::Default,
-    });
-    CSS.with(|css| css.load_from_string(palette(theme)));
+pub fn apply_theme(theme: usize, window: &adw::ApplicationWindow) {
+    crate::theme::apply(theme, window.upcast_ref());
 }
 
 pub fn show(s: &App) {
@@ -99,7 +69,7 @@ pub fn show(s: &App) {
     let row = |title: &str, names: &[&str], selected: usize| {
         adw::ComboRow::builder().title(tr(title)).model(&gtk::StringList::new(names)).selected(selected as u32).build()
     };
-    let theme = row("App mode", &[tr("Follow system"), "Fusion Dark", "Graphite", tr("Light")], current.theme);
+    let theme = row("App mode", &[tr("Follow system"), "Fusion Dark", "Graphite", tr("Light"), "DSOpus"], current.theme);
     // Language names are written in their own language.
     let language = row("Language", &[tr("Follow system"), "Polski", "English"], current.language);
     language.set_subtitle(tr("Takes effect after restarting DSOpus"));
@@ -120,11 +90,12 @@ pub fn show(s: &App) {
     window.add(&page);
 
     let changed = {
-        let (theme, language, window) = (theme.clone(), language.clone(), window.downgrade());
+        let (theme, language, settings_window, app_window) =
+            (theme.clone(), language.clone(), window.downgrade(), s.window.clone());
         move || {
             let new = Settings { theme: theme.selected() as usize, language: language.selected() as usize };
-            apply_theme(new.theme);
-            if let (Err(e), Some(w)) = (save(new), window.upgrade()) {
+            apply_theme(new.theme, &app_window);
+            if let (Err(e), Some(w)) = (save(new), settings_window.upgrade()) {
                 w.add_toast(adw::Toast::new(&tr("Save failed: {}").replace("{}", &e.to_string())));
             }
         }

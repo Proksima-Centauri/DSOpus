@@ -26,6 +26,7 @@ mod starnet;
 mod steps;
 mod stretch_candidates;
 mod stretch_curves;
+mod theme;
 mod ui;
 mod watermark;
 
@@ -1203,8 +1204,8 @@ fn build(app: &adw::Application) {
     gestures(&s);
     crop_gesture(&s);
     keys(&s);
-    ui::load_css();
-    settings::apply_theme(settings::load().theme);
+    theme::install();
+    settings::apply_theme(settings::load().theme, &window);
     gtk::Window::set_default_icon_name(APP_ID);
     window.present();
     CURRENT.with(|c| *c.borrow_mut() = Some(s));

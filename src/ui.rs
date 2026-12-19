@@ -379,38 +379,3 @@ pub const MIXER_COLORS: [(&str, &str); 8] = [
 pub fn mixer_class(mode: usize, color: usize) -> String {
     format!("mix{}{color}", ["h", "s", "l"][mode])
 }
-
-/// Hue tracks run from the neighbouring colour through this one to the next, saturation tracks
-/// from grey, luminance tracks from dark to light.
-fn mixer_css() -> String {
-    let mut css = String::new();
-    for (i, (_, c)) in MIXER_COLORS.iter().enumerate() {
-        let (prev, next) = (MIXER_COLORS[(i + 7) % 8].1, MIXER_COLORS[(i + 1) % 8].1);
-        for (mode, stops) in [format!("{prev}, {c}, {next}"), format!("#8a8a8a, {c}, {c}"), format!("#1c1c1c, {c}, #f2f2f2")].iter().enumerate() {
-            css += &format!("scale.{} trough {{ background-image: linear-gradient(to right, {stops}); }}\n", mixer_class(mode, i));
-        }
-    }
-    css
-}
-
-pub fn load_css() {
-    let css = gtk::CssProvider::new();
-    let mut text = String::from(
-        "label.ai-mark { border: 1.5px solid currentColor; border-radius: 999px; min-width: 15px; min-height: 15px;
-             font: bold 11px serif; }
-         scale.gradient trough { min-height: 8px; }
-         scale.gradient trough highlight, scale.gradient trough fill {
-             background: none; background-color: transparent; background-image: none;
-             border: none; box-shadow: none; outline: none; min-height: 0; }
-         scale.light trough { background-image: linear-gradient(to right, #111, #eee); }
-         scale.temp trough { background-image: linear-gradient(to right, #2f6fe0, #bbb, #f2c230); }
-         scale.tint trough { background-image: linear-gradient(to right, #2fae4f, #bbb, #d23fb8); }
-         scale.sat trough { background-image: linear-gradient(to right, #8a8a8a, #c86478, #d2a03c, #50b478, #3c82d2); }
-         scale.vib trough { background-image: linear-gradient(to right, #8a8a8a, #a68ab0, #8aa4c8, #8ab8a0, #c8b080); }\n",
-    );
-    text += &mixer_css();
-    css.load_from_string(&text);
-    if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-}

@@ -655,19 +655,6 @@ fn settings_popover(chat_settings: &RefCell<Settings>) -> (gtk::Popover, Vec<gtk
 }
 
 pub fn build(s: &App) -> gtk::Box {
-    // Styles for this card.
-    let css = gtk::CssProvider::new();
-    css.load_from_string(
-        ".altair-user { background: alpha(@accent_bg_color, 0.16); border-radius: 12px; padding: 7px 11px; }\n\
-         .altair-tool { background: alpha(currentColor, 0.06); border-radius: 8px; padding: 5px 8px; }\n\
-         .altair-input { border-radius: 12px; padding: 6px 8px; background: alpha(currentColor, 0.05); border: 1px solid alpha(currentColor, 0.12); }\n\
-         .altair-input:focus-within { border-color: @accent_bg_color; }\n\
-         .altair-input textview, .altair-input textview text { background: transparent; }\n",
-    );
-    if let Some(display) = gdk::Display::default() {
-        gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
-    }
-
     let settings = RefCell::new(load_settings());
     let (popover, fields) = settings_popover(&settings);
     let settings_button = gtk::MenuButton::builder().icon_name("emblem-system-symbolic").tooltip_text(tr("Settings")).popover(&popover).css_classes(["flat", "circular"]).build();
