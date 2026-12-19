@@ -55,18 +55,18 @@ jobs:
         if: runner.os == 'Windows'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-gtk4
-            mingw-w64-x86_64-libadwaita
-            mingw-w64-x86_64-pkgconf
-            mingw-w64-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-toolchain
 
       - name: Add Windows toolchain to PATH
         if: runner.os == 'Windows'
         shell: bash
-        run: echo 'C:\msys64\mingw64\bin' >> "$GITHUB_PATH"
+        run: echo 'C:\msys64\ucrt64\bin' >> "$GITHUB_PATH"
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
@@ -92,11 +92,11 @@ jobs:
           mkdir -p package
           cp target/${{ matrix.target }}/release/dsopus.exe package/
           cp README.md package/
-          cp /c/msys64/mingw64/bin/*.dll package/
+          cp /c/msys64/ucrt64/bin/*.dll package/
           mkdir -p package/share/glib-2.0 package/share/icons package/share/themes
-          cp -r /c/msys64/mingw64/share/glib-2.0/schemas package/share/glib-2.0/
-          cp -r /c/msys64/mingw64/share/icons/Adwaita package/share/icons/
-          cp -r /c/msys64/mingw64/share/themes/Adwaita package/share/themes/
+          cp -r /c/msys64/ucrt64/share/glib-2.0/schemas package/share/glib-2.0/
+          cp -r /c/msys64/ucrt64/share/icons/Adwaita package/share/icons/
+          cp -r /c/msys64/ucrt64/share/themes/Adwaita package/share/themes/
           cd package
           7z a "../${{ matrix.asset }}" .
 
