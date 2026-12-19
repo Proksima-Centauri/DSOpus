@@ -169,6 +169,10 @@ The application uses GTK4 and libadwaita. On Linux, install the development pack
 
 The exact system package names vary by distribution. Consult the project's Cargo manifest and your distribution's GTK/libadwaita development-package documentation if the build reports missing system libraries.
 
+## Release builds
+
+Pushing a version tag beginning with `v` (for example, `v0.2.0`) starts GitHub Actions builds for Intel macOS, Apple Silicon macOS, Windows x64 and Linux x64. Once all four builds finish, the workflow creates or updates the GitHub Release for that tag and attaches the packaged builds. macOS and Linux packages contain the application binary and README; those systems need GTK4 and libadwaita installed to run it. The Windows ZIP includes the GTK runtime files.
+
 ## Running tests
 
 Run the Rust test suite with:
