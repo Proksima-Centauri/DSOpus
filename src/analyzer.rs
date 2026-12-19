@@ -11,6 +11,13 @@
 //! * Noise comes from differences of neighbouring pixels, so gradients and nebulosity do
 //!   not inflate it. It assumes uncorrelated noise: debayered, resampled or denoised data
 //!   read lower than the true value.
+//! * `Background::noise_reliability` says whether that noise estimate can be believed:
+//!   an estimate of zero means "not measurable", never "noiseless", and quantised data
+//!   (whole ADU steps) cannot resolve noise below about two steps.
+//! * `Background::sky` says how much of the frame the background estimate can stand for:
+//!   the fraction of tiles consistent with a fitted sky surface, the fraction significantly
+//!   above it, and whether `Background::level` can be trusted. Nothing here changes the
+//!   existing measurements.
 // The analysis window does not show every statistic yet (min, mean, standard deviation,
 // median, MAD), so those fields are computed but may go unread outside the tests.
 #![cfg_attr(not(test), allow(dead_code))]
@@ -34,6 +41,37 @@ const PLATEAU: usize = 16;
 const TILE: usize = 64;
 /// Valid pixels (and neighbour pairs) a tile needs to be measured.
 const TILE_MIN: usize = 16;
+
+/// Noise estimates below this many quantisation steps can be off by 90 % or read zero; up to
+/// 4 steps, by about 35 %; beyond, by about 16 %. Simulated: integer-rounded Gaussian noise,
+/// 64 x 64 samples, `measure_tile`'s estimator.
+const NOISE_UNRELIABLE_BELOW: f64 = 2.0;
+const NOISE_COARSE_BELOW: f64 = 4.0;
+/// Standard error of a median is this times sigma / sqrt(n): sqrt(pi / 2).
+const MEDIAN_SE: f64 = 1.253_314_137_315_500_3;
+/// A tile differs from the sky when its median is this many standard errors away. The
+/// one-sided normal tail beyond it is `TAIL`.
+const SIGNIFICANCE: f64 = 3.0;
+const TAIL: f64 = 0.001_349_898;
+/// The sky surface starts as the lowest eighth of the tile medians (the quantile of the median
+/// of the darkest quarter, which is what `background` uses), moved up by this quantile's
+/// normal z-score to the centre of the sky distribution.
+const SKY_QUANTILE: f64 = 0.125;
+const SKY_QUANTILE_Z: f64 = 1.150_349_380_376_008;
+/// Tiles for a surface of three coefficients, each backed by `SKY_QUANTILE` of the tiles.
+const MIN_TILES: usize = 24;
+/// Tiles a sky surface can rest on: three per coefficient.
+const MIN_SUPPORT: usize = 9;
+/// With at least this fraction of the tiles above the sky, the median of the whole image lies
+/// in the signal: the image is object-dominated.
+const OBJECT_DOMINATED: f64 = 0.5;
+/// Tiny pull of the plane's slopes towards zero: a single row or column of tiles stays solvable.
+const RIDGE: f64 = 1e-9;
+/// Absolute slack for the tile tests, far below any 16-bit step.
+const SLACK: f64 = 1e-12;
+const QUANTILE_ITERATIONS: usize = 60;
+const REFINE_ITERATIONS: usize = 8;
+const DESCENTS: usize = 8;
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -100,6 +138,109 @@ pub struct Background {
     pub spread: f64,
     pub tiles_used: usize,
     pub tiles_total: usize,
+    /// How far `noise` can be trusted. `noise` itself is as before; 0 there means "not measurable".
+    pub noise_reliability: NoiseReliability,
+    /// How much of the frame is sky and signal, and whether `level` can be trusted.
+    pub sky: SkyCoverage,
+}
+
+/// How far a noise estimate can be trusted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoiseQuality {
+    /// At least 4 quantisation steps (always, for unquantised float data).
+    Reliable,
+    /// 2 to 4 steps: the estimate moves in coarse jumps and can be off by about a third.
+    Coarse,
+    /// Zero, or below 2 steps: the true noise can be far from the estimate.
+    Unreliable,
+}
+
+/// Reliability of `Background::noise`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoiseReliability {
+    pub quality: NoiseQuality,
+    /// A noise estimate (any of R, G, B, luminance) is exactly zero: unmeasurable, not noiseless.
+    pub zero: bool,
+    /// Per channel R, G, B: the smallest non-zero difference between neighbouring samples,
+    /// as the median over the darkest tiles. It is the quantisation step of integer data, and
+    /// tiny for float data. 0 if every neighbouring pair is equal.
+    pub step: [f64; 3],
+    /// Noise divided by `step`, the smallest over the channels; 0 if a channel has no step.
+    pub resolution: f64,
+}
+
+/// Confidence that `Background::level` and `noise` describe the sky.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SkyConfidence {
+    Reliable,
+    /// Usable, but the noise estimate is coarse.
+    Uncertain,
+    /// At least one of `SkyIssues::{few_tiles, noise_unreliable, no_sky_support, tiles_below, estimate_biased}`.
+    Unreliable,
+}
+
+/// Why the sky estimate may be wrong. All false means no problem was found, not that none exists.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SkyIssues {
+    /// Fewer than `MIN_TILES` measured tiles: no surface can be fitted.
+    pub few_tiles: bool,
+    /// `NoiseQuality::Unreliable`: the tile tests have no trustworthy yardstick.
+    pub noise_unreliable: bool,
+    /// `NoiseQuality::Coarse` (not an unreliability by itself).
+    pub noise_coarse: bool,
+    /// Fewer tiles than the eighth the estimate assumes are consistent with the sky.
+    pub no_sky_support: bool,
+    /// More tiles lie significantly below the sky surface than noise allows: something lower
+    /// than the "sky" exists (a nebula plateau chosen as sky, cold tiles, dead regions).
+    pub tiles_below: bool,
+    /// `Background::level` differs from the sky surface by more than one noise sigma.
+    pub estimate_biased: bool,
+}
+
+/// Where the tiles stand relative to the sky, on the luminance tile medians. Fractions are of
+/// the tiles that could be measured (`Background::tiles_total`), and add up to one.
+///
+/// The sky is a plane over the tile grid, so a linear gradient is not signal. It starts from the
+/// lowest eighth of the tiles, is centred on the sky's own distribution and refitted on the
+/// tiles that agree with it; while clearly more tiles than noise allows lie below it, it
+/// moves down to the lowest cluster of at least `MIN_SUPPORT` tiles.
+///
+/// Limits: with less than `SKY_QUANTILE` of the tiles in the sky, the lowest eighth is not sky
+/// and the plane is only a lower envelope. A sky strip at one side and a bright region at the
+/// other can then be fitted as a gradient, so `sky_fraction`, `gradient` and `level` are
+/// indicative only; `confidence` is then `Unreliable`. Real low-frequency sky structure beyond
+/// the tile-median uncertainty counts as signal, and correlated noise (debayered, resampled)
+/// makes the tolerance too tight.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyCoverage {
+    /// Measured tiles.
+    pub tiles: usize,
+    /// Tiles within `tolerance` of the sky surface.
+    pub sky_fraction: f64,
+    /// Tiles more than `tolerance` above it: extended signal.
+    pub signal_fraction: f64,
+    /// Tiles more than `tolerance` below it. In pure sky this stays near the normal tail, 0.14 %.
+    pub below_fraction: f64,
+    /// Tile-median tolerance, typical over tiles: 3 standard errors of a median
+    /// (1.2533 sigma / sqrt(valid pixels)), but at least one quantisation step of the data.
+    pub tolerance: f64,
+    /// Peak-to-peak variation of the sky plane over the tile centres, in stored units.
+    pub gradient: f64,
+    /// The sky plane's value where `Background::level` was measured (median over its tiles).
+    pub level: f64,
+    /// `Background::level[3]` minus `level`. Large means the existing estimate is not the sky.
+    pub estimate_offset: f64,
+    pub confidence: SkyConfidence,
+    pub issues: SkyIssues,
+}
+
+impl SkyCoverage {
+    /// At least half the tiles are significantly above the sky, so the median of the whole image
+    /// lies in the signal. Trust it only with `confidence != Unreliable` or when the surface was
+    /// found below a plateau (see the type notes); with few tiles it means little.
+    pub fn object_dominated(&self) -> bool {
+        self.signal_fraction >= OBJECT_DOMINATED
+    }
 }
 
 /// Luminance signal above the background, in units of the background noise.
@@ -259,13 +400,24 @@ fn channel_stats(v: &mut [f32], saturation: Option<f32>) -> ChannelStats {
     ChannelStats { min, max, mean, std_dev, median: middle, mad, percentiles, histogram, below, above, clipping }
 }
 
-/// Median and noise, each for [R, G, B, luminance].
-type Tile = ([f64; 4], [f64; 4]);
+/// One measured tile.
+struct Tile {
+    /// Median, for [R, G, B, luminance].
+    level: [f64; 4],
+    /// Noise, for [R, G, B, luminance].
+    noise: [f64; 4],
+    /// Smallest non-zero difference between neighbouring samples, for [R, G, B].
+    step: [f64; 3],
+    /// Valid pixels in the tile.
+    count: usize,
+    /// Tile centre in pixels, [x, y].
+    centre: [f64; 2],
+}
 
 /// `None` if too little of the tile is valid.
 fn measure_tile(img: &Img, valid: &[bool], tx: usize, ty: usize) -> Option<Tile> {
     let (x1, y1) = ((tx + TILE).min(img.w), (ty + TILE).min(img.h));
-    let (mut level, mut noise) = ([0.0; 4], [0.0; 4]);
+    let (mut level, mut noise, mut step, mut count) = ([0.0; 4], [0.0; 4], [0.0; 3], 0);
     for plane in 0..4 {
         let mut values = Vec::with_capacity(TILE * TILE);
         let mut steps = Vec::with_capacity(TILE * TILE);
@@ -285,12 +437,18 @@ fn measure_tile(img: &Img, valid: &[bool], tx: usize, ty: usize) -> Option<Tile>
         if values.len() < TILE_MIN || steps.len() < TILE_MIN {
             return None;
         }
+        // Taken before `median_mad` overwrites the steps. Quantised samples never differ by
+        // less than their quantisation step.
+        if plane < 3 {
+            step[plane] = steps.iter().map(|s| s.abs()).filter(|s| *s > 0.0).min_by(f32::total_cmp).unwrap_or(0.0) as f64;
+        }
+        count = values.len();
         level[plane] = median(&mut values);
         // The difference of two noisy pixels has sqrt(2) times the noise of one. Taking the
         // MAD about the median step removes a linear gradient.
         noise[plane] = MAD_TO_SIGMA * median_mad(&mut steps).1 / std::f64::consts::SQRT_2;
     }
-    Some((level, noise))
+    Some(Tile { level, noise, step, count, centre: [(tx + x1) as f64 / 2.0, (ty + y1) as f64 / 2.0] })
 }
 
 fn background(img: &Img, valid: &[bool]) -> Option<Background> {
@@ -300,18 +458,216 @@ fn background(img: &Img, valid: &[bool]) -> Option<Background> {
     if tiles.is_empty() {
         return None;
     }
-    tiles.sort_by(|a, b| a.0[3].total_cmp(&b.0[3]));
-    let levels: Vec<f32> = tiles.iter().map(|t| t.0[3] as f32).collect();
+    tiles.sort_by(|a, b| a.level[3].total_cmp(&b.level[3]));
+    let levels: Vec<f32> = tiles.iter().map(|t| t.level[3] as f32).collect();
     let spread = percentile(&levels, 95.0) - percentile(&levels, 5.0);
     let dark = &tiles[..tiles.len().div_ceil(4)];
     let typical = |f: &dyn Fn(&Tile) -> f64| median(&mut dark.iter().map(|t| f(t) as f32).collect::<Vec<_>>());
+    let level: [f64; 4] = std::array::from_fn(|c| typical(&|t| t.level[c]));
+    let noise: [f64; 4] = std::array::from_fn(|c| typical(&|t| t.noise[c]));
+    let step: [f64; 3] = std::array::from_fn(|c| typical(&|t| t.step[c]));
+    let noise_reliability = noise_reliability(&noise, step);
+    let sky = sky_coverage(&tiles, (img.w, img.h), level[3], noise[3], &noise_reliability);
     Some(Background {
-        level: std::array::from_fn(|c| typical(&|t| t.0[c])),
-        noise: std::array::from_fn(|c| typical(&|t| t.1[c])),
+        level,
+        noise,
         spread,
         tiles_used: dark.len(),
         tiles_total: tiles.len(),
+        noise_reliability,
+        sky,
     })
+}
+
+fn noise_reliability(noise: &[f64; 4], step: [f64; 3]) -> NoiseReliability {
+    let zero = noise.iter().any(|n| *n <= 0.0);
+    // Noise in quantisation steps; a channel without any step carries no information.
+    let resolution = step.iter().zip(noise).map(|(s, n)| if *s > 0.0 { n / s } else { 0.0 }).fold(f64::INFINITY, f64::min);
+    let quality = if zero || resolution < NOISE_UNRELIABLE_BELOW {
+        NoiseQuality::Unreliable
+    } else if resolution < NOISE_COARSE_BELOW {
+        NoiseQuality::Coarse
+    } else {
+        NoiseQuality::Reliable
+    };
+    NoiseReliability { quality, zero, step, resolution }
+}
+
+/// z = p[0] + p[1] x + p[2] y over the tile grid, with x and y in 0..1.
+type Plane = [f64; 3];
+
+fn plane_at(p: &Plane, x: f64, y: f64) -> f64 {
+    p[0] + p[1] * x + p[2] * y
+}
+
+/// Weighted least squares plane through `pts` = [x, y, z]. A ridge on the slopes keeps a single
+/// row or column of tiles solvable (the missing slope is zero). All weights zero gives zeros.
+fn fit_plane(pts: &[[f64; 3]], weight: impl Fn(usize) -> f64) -> Plane {
+    let mut m = [[0.0f64; 4]; 3];
+    let mut total = 0.0;
+    for (i, p) in pts.iter().enumerate() {
+        let w = weight(i);
+        if w <= 0.0 {
+            continue;
+        }
+        total += w;
+        let row = [1.0, p[0], p[1]];
+        for (r, line) in m.iter_mut().enumerate() {
+            for (c, cell) in line.iter_mut().take(3).enumerate() {
+                *cell += w * row[r] * row[c];
+            }
+            line[3] += w * row[r] * p[2];
+        }
+    }
+    if total <= 0.0 {
+        return [0.0; 3];
+    }
+    m[1][1] += RIDGE * total;
+    m[2][2] += RIDGE * total;
+    // Gauss-Jordan with partial pivoting; the sum of weights and the ridge keep the pivots non-zero.
+    for col in 0..3 {
+        let pivot = (col..3).max_by(|&a, &b| m[a][col].abs().total_cmp(&m[b][col].abs())).unwrap_or(col);
+        m.swap(col, pivot);
+        let (d, row) = (m[col][col], m[col]);
+        for (r, other) in m.iter_mut().enumerate() {
+            if r != col {
+                let f = other[col] / d;
+                other.iter_mut().zip(row).for_each(|(o, p)| *o -= f * p);
+            }
+        }
+    }
+    [m[0][3] / m[0][0], m[1][3] / m[1][1], m[2][3] / m[2][2]]
+}
+
+/// The plane with a fraction `tau` of the points below it (quantile regression by iteratively
+/// reweighted least squares, a fixed number of steps, so the result is deterministic).
+fn lower_plane(pts: &[[f64; 3]], tau: f64) -> Plane {
+    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p[2]), hi.max(p[2])));
+    let floor = ((hi - lo) * 1e-9).max(1e-12);
+    let mut plane = fit_plane(pts, |_| 1.0);
+    for _ in 0..QUANTILE_ITERATIONS {
+        let weights: Vec<f64> = pts
+            .iter()
+            .map(|p| {
+                let r = p[2] - plane_at(&plane, p[0], p[1]);
+                (if r >= 0.0 { tau } else { 1.0 - tau }) / r.abs().max(floor)
+            })
+            .collect();
+        plane = fit_plane(pts, |i| weights[i]);
+    }
+    plane
+}
+
+/// A sky plane resting on the tiles of `subset`: their lower eighth, moved up by `shift` to the
+/// centre of the sky distribution, then refitted on every tile that agrees with it.
+fn settle(pts: &[[f64; 3]], tolerance: &[f64], subset: &[usize], shift: f64) -> Plane {
+    let chosen: Vec<[f64; 3]> = subset.iter().map(|&i| pts[i]).collect();
+    let mut plane = lower_plane(&chosen, SKY_QUANTILE);
+    plane[0] += shift;
+    for _ in 0..REFINE_ITERATIONS {
+        let agrees = |i: usize| (pts[i][2] - plane_at(&plane, pts[i][0], pts[i][1])).abs() <= tolerance[i];
+        if (0..pts.len()).filter(|&i| agrees(i)).count() < MIN_SUPPORT.min(pts.len()) {
+            break;
+        }
+        let next = fit_plane(pts, |i| if agrees(i) { 1.0 } else { 0.0 });
+        if next == plane {
+            break;
+        }
+        plane = next;
+    }
+    plane
+}
+
+/// Most tiles that may lie significantly below the sky in a fraction of `n`: the normal tail,
+/// three binomial standard deviations and one tile.
+fn below_limit(n: usize) -> f64 {
+    let n = n as f64;
+    TAIL + 3.0 * (TAIL * (1.0 - TAIL) / n).sqrt() + 1.0 / n
+}
+
+fn sky_surface(pts: &[[f64; 3]], tolerance: &[f64], shift: f64) -> Plane {
+    let n = pts.len();
+    let all: Vec<usize> = (0..n).collect();
+    let mut plane = settle(pts, tolerance, &all, shift);
+    for _ in 0..DESCENTS {
+        let lower: Vec<usize> =
+            (0..n).filter(|&i| pts[i][2] - plane_at(&plane, pts[i][0], pts[i][1]) < -tolerance[i]).collect();
+        if lower.len() < MIN_SUPPORT || lower.len() as f64 <= below_limit(n) * n as f64 {
+            break;
+        }
+        let next = settle(pts, tolerance, &lower, shift);
+        if next == plane {
+            break;
+        }
+        plane = next;
+    }
+    plane
+}
+
+/// `tiles` are sorted by luminance level, as in `background`; `estimate` and `noise` are its
+/// luminance level and noise.
+fn sky_coverage(tiles: &[Tile], (w, h): (usize, usize), estimate: f64, noise: f64, check: &NoiseReliability) -> SkyCoverage {
+    let n = tiles.len();
+    // Medians of quantised data sit on a lattice; one step of it is the least a tile can be told apart by.
+    let step = check.step;
+    let lattice = if step.iter().all(|s| *s > 0.0) { 0.2126 * step[0] + 0.7152 * step[1] + 0.0722 * step[2] } else { 0.0 };
+    let tolerance: Vec<f64> =
+        tiles.iter().map(|t| (SIGNIFICANCE * MEDIAN_SE * noise / (t.count as f64).sqrt()).max(lattice) + SLACK).collect();
+    let pts: Vec<[f64; 3]> = tiles.iter().map(|t| [t.centre[0] / w as f64, t.centre[1] / h as f64, t.level[3]]).collect();
+    let mut sorted = tolerance.clone();
+    sorted.sort_by(f64::total_cmp);
+    let typical = sorted[n / 2];
+    let plane = sky_surface(&pts, &tolerance, SKY_QUANTILE_Z * typical / SIGNIFICANCE);
+
+    let (mut sky, mut signal, mut below) = (0usize, 0usize, 0usize);
+    let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
+    let mut model = Vec::with_capacity(n);
+    for (p, t) in pts.iter().zip(&tolerance) {
+        let m = plane_at(&plane, p[0], p[1]);
+        let r = p[2] - m;
+        if r > *t {
+            signal += 1;
+        } else if r < -*t {
+            below += 1;
+        } else {
+            sky += 1;
+        }
+        (lo, hi) = (lo.min(m), hi.max(m));
+        model.push(m as f32);
+    }
+    // Where `Background::level` was taken: the darkest quarter of the tiles.
+    let level = median(&mut model[..n.div_ceil(4)]);
+    let offset = estimate - level;
+    let fraction = |count: usize| count as f64 / n as f64;
+    let (sky_fraction, signal_fraction, below_fraction) = (fraction(sky), fraction(signal), fraction(below));
+
+    let issues = SkyIssues {
+        few_tiles: n < MIN_TILES,
+        noise_unreliable: check.quality == NoiseQuality::Unreliable,
+        noise_coarse: check.quality == NoiseQuality::Coarse,
+        no_sky_support: sky_fraction < SKY_QUANTILE,
+        tiles_below: below_fraction > below_limit(n),
+        estimate_biased: offset.abs() > noise.max(typical),
+    };
+    let confidence = if issues.few_tiles || issues.noise_unreliable || issues.no_sky_support || issues.tiles_below || issues.estimate_biased {
+        SkyConfidence::Unreliable
+    } else if issues.noise_coarse {
+        SkyConfidence::Uncertain
+    } else {
+        SkyConfidence::Reliable
+    };
+    SkyCoverage {
+        tiles: n,
+        sky_fraction,
+        signal_fraction,
+        below_fraction,
+        tolerance: typical,
+        gradient: hi - lo,
+        level,
+        estimate_offset: offset,
+        confidence,
+        issues,
+    }
 }
 
 fn dynamic_range(lum: &ChannelStats, bg: &Background) -> Option<DynamicRange> {
@@ -612,6 +968,295 @@ mod tests {
         let img = grey(700, 300, |x, y| (0.2 + 0.05 * gauss(y * 700 + x)) as f32);
         let (a, b) = (run(&img).luminance, run(&img).luminance);
         assert_eq!((a.mean, a.std_dev, a.median, a.mad), (b.mean, b.std_dev, b.median, b.mad));
+    }
+
+    // ------------------------------------------------------------- sky coverage and noise reliability
+
+    /// Float sky with Gaussian noise, plus `extra(x, y)`.
+    fn sky(w: usize, h: usize, level: f64, sigma: f64, extra: impl Fn(usize, usize) -> f64) -> Img {
+        grey(w, h, |x, y| (level + sigma * gauss(y * w + x) + extra(x, y)) as f32)
+    }
+
+    /// Integer 16-bit levels, around `level` ADU, with Gaussian noise of `sigma` ADU.
+    fn adu(w: usize, h: usize, level: f64, sigma: f64) -> Img {
+        grey(w, h, |x, y| ((level + sigma * gauss(y * w + x)).round() / 65535.0) as f32)
+    }
+
+    fn background_of(img: &Img) -> Background {
+        run(img).background.expect("background")
+    }
+
+    fn sums_to_one(s: &SkyCoverage) {
+        assert!(s.sky_fraction.is_finite() && s.signal_fraction.is_finite() && s.below_fraction.is_finite());
+        close(s.sky_fraction + s.signal_fraction + s.below_fraction, 1.0, 1e-12);
+    }
+
+    #[test]
+    fn sky_dominated_frame_is_reliable() {
+        let (level, sigma) = (0.1, 0.01);
+        let bg = background_of(&sky(1280, 640, level, sigma, |_, _| 0.0));
+        let s = bg.sky;
+        sums_to_one(&s);
+        assert_eq!(s.tiles, 200);
+        assert!(s.sky_fraction >= 0.985, "{s:?}");
+        assert!(s.signal_fraction <= 0.015 && s.below_fraction <= below_limit(200), "{s:?}");
+        assert!(!s.object_dominated());
+        assert_eq!((s.confidence, s.issues), (SkyConfidence::Reliable, SkyIssues::default()));
+        close(s.level, level, 3e-4);
+        assert!(s.estimate_offset.abs() < s.tolerance, "{s:?}");
+        assert!(s.gradient < 1e-3, "{s:?}");
+        // Three standard errors of a median of 64 x 64 samples.
+        close(s.tolerance, SIGNIFICANCE * MEDIAN_SE * sigma / 64.0, 0.05 * s.tolerance);
+        let n = bg.noise_reliability;
+        assert_eq!((n.quality, n.zero), (NoiseQuality::Reliable, false));
+        assert!(n.resolution > 100.0, "{n:?}");
+    }
+
+    #[test]
+    fn eighty_percent_nebula_leaves_a_trustworthy_sky() {
+        // 16 of 20 tile columns lie 5 sigma above the sky.
+        let bg = background_of(&sky(1280, 640, 0.1, 0.01, |x, _| if x < 1024 { 0.05 } else { 0.0 }));
+        let s = bg.sky;
+        sums_to_one(&s);
+        close(s.signal_fraction, 0.8, 0.02);
+        close(s.sky_fraction, 0.2, 0.02);
+        assert!(s.below_fraction <= below_limit(s.tiles), "{s:?}");
+        assert!(s.object_dominated());
+        assert_eq!((s.confidence, s.issues), (SkyConfidence::Reliable, SkyIssues::default()), "{s:?}");
+        // The existing estimate is still right here, and unchanged.
+        close(bg.level[3], 0.1, 3e-4);
+        close(s.level, 0.1, 3e-4);
+    }
+
+    #[test]
+    fn ninety_percent_nebula_is_object_dominated_and_the_old_estimate_is_flagged() {
+        let bg = background_of(&sky(1280, 640, 0.1, 0.01, |x, _| if x < 1152 { 0.05 } else { 0.0 }));
+        let s = bg.sky;
+        sums_to_one(&s);
+        close(s.signal_fraction, 0.9, 0.02);
+        close(s.sky_fraction, 0.1, 0.02);
+        assert!(s.object_dominated());
+        // The existing darkest-quarter estimate sits in the nebula, unchanged, and is flagged.
+        // (The fitted plane leans from the sky strip at the edge to the nebula's far edge, so
+        // `level` and `gradient` are only indicative below `SKY_QUANTILE` of sky; see `SkyCoverage`.)
+        assert!(bg.level[3] - 0.1 > 0.02, "level {}", bg.level[3]);
+        close(s.estimate_offset, bg.level[3] - s.level, 1e-6);
+        assert!(s.issues.estimate_biased && s.issues.no_sky_support, "{s:?}");
+        assert!(!s.issues.few_tiles && !s.issues.noise_unreliable && !s.issues.tiles_below, "{s:?}");
+        assert_eq!(s.confidence, SkyConfidence::Unreliable);
+    }
+
+    #[test]
+    fn a_sloping_nebula_is_not_mistaken_for_sky() {
+        // The nebula brightens from +3 to +7 sigma across 90 % of the frame.
+        let bg = background_of(&sky(1280, 640, 0.1, 0.01, |x, _| if x < 1152 { 0.03 + 0.04 * x as f64 / 1152.0 } else { 0.0 }));
+        let s = bg.sky;
+        sums_to_one(&s);
+        assert!(s.object_dominated(), "{s:?}");
+        assert_eq!(s.confidence, SkyConfidence::Unreliable);
+    }
+
+    #[test]
+    fn sky_in_the_middle_of_a_plateau_is_found_below_it() {
+        // 90 % nebula with the sky as two tile columns in the middle: no plane can pass through
+        // both, so the first surface sits on the plateau and the tiles below it pull it down.
+        let bg = background_of(&sky(1280, 640, 0.1, 0.01, |x, _| if (576..704).contains(&x) { 0.0 } else { 0.05 }));
+        let s = bg.sky;
+        sums_to_one(&s);
+        close(s.sky_fraction, 0.1, 0.02);
+        close(s.signal_fraction, 0.9, 0.02);
+        assert!(s.below_fraction <= below_limit(s.tiles), "{s:?}");
+        assert!(s.object_dominated());
+        // The strip is narrow, so its slope is loosely determined: `level` is good to 0.3 sigma.
+        close(s.level, 0.1, 3e-3);
+        assert!(bg.level[3] - 0.1 > 0.02, "the existing estimate sits in the nebula: {}", bg.level[3]);
+        assert!(s.issues.no_sky_support && s.issues.estimate_biased, "{s:?}");
+        assert_eq!(s.confidence, SkyConfidence::Unreliable);
+    }
+
+    #[test]
+    fn gradients_are_not_signal() {
+        let flat = |gradient: f64, f: &dyn Fn(usize, usize) -> f64| {
+            let s = background_of(&sky(1280, 640, 0.05, 0.002, |x, y| gradient * f(x, y))).sky;
+            sums_to_one(&s);
+            s
+        };
+        // 0.1 across the width; the tile centres span 1216 of its 1280 pixels.
+        let s = flat(0.1, &|x, _| x as f64 / 1280.0);
+        assert!(s.sky_fraction >= 0.97 && !s.object_dominated(), "{s:?}");
+        close(s.gradient, 0.1 * 1216.0 / 1280.0, 0.004);
+        assert_eq!(s.confidence, SkyConfidence::Reliable, "{s:?}");
+        assert!(s.estimate_offset.abs() <= s.tolerance.max(0.002), "{s:?}");
+        // A diagonal ramp: 0.05 in x and 0.05 in y.
+        let s = flat(0.05, &|x, y| x as f64 / 1280.0 + y as f64 / 640.0);
+        assert!(s.sky_fraction >= 0.97 && !s.object_dominated(), "{s:?}");
+        close(s.gradient, 0.05 * (1216.0 / 1280.0 + 576.0 / 640.0), 0.004);
+        assert_eq!(s.confidence, SkyConfidence::Reliable, "{s:?}");
+    }
+
+    #[test]
+    fn a_gradient_under_a_large_nebula_fails_safe() {
+        // Known limit. The darkest tiles are the nebula's left edge, below the sky on the right,
+        // and one plane fits both about as well as a gradient does, so the sky is
+        // under-counted (10 % found, 20 % true) and the slope is wrong. What matters is that it is
+        // never reported as reliable, and that the frame still reads as object-dominated.
+        let bg = background_of(&sky(1280, 640, 0.05, 0.002, |x, _| 0.1 * x as f64 / 1280.0 + if x < 1024 { 0.05 } else { 0.0 }));
+        let s = bg.sky;
+        sums_to_one(&s);
+        assert!(s.object_dominated(), "{s:?}");
+        assert_ne!(s.confidence, SkyConfidence::Reliable, "{s:?}");
+    }
+
+    #[test]
+    fn stars_are_not_extended_signal() {
+        let stars = |x: usize, y: usize| if x % 61 < 5 && y % 53 < 5 { 0.6 } else { 0.0 };
+        let bg = background_of(&sky(1280, 640, 0.05, 0.002, stars));
+        let s = bg.sky;
+        sums_to_one(&s);
+        assert!(s.sky_fraction >= 0.97 && !s.object_dominated(), "{s:?}");
+        assert_eq!(s.confidence, SkyConfidence::Reliable, "{s:?}");
+        close(bg.noise[3], 0.002, 0.1 * 0.002);
+    }
+
+    #[test]
+    fn low_adu_noise_is_never_taken_for_no_noise() {
+        for sigma in [0.3, 0.5, 0.8, 1.0, 1.5] {
+            let a = run(&adu(512, 512, 1000.0, sigma));
+            let bg = a.background.unwrap();
+            let (n, s) = (bg.noise_reliability, bg.sky);
+            // One ADU is 1 / 65535: the quantisation step of the data.
+            close(n.step[0] * 65535.0, 1.0, 1e-3);
+            assert_eq!(n.quality, NoiseQuality::Unreliable, "sigma {sigma}: {n:?}");
+            assert!(n.resolution < NOISE_UNRELIABLE_BELOW, "sigma {sigma}: {n:?}");
+            assert!(s.issues.noise_unreliable && s.confidence == SkyConfidence::Unreliable, "sigma {sigma}: {s:?}");
+            sums_to_one(&s);
+            // The estimate itself is as before, and may be zero; the flag says what that means.
+            assert_eq!(n.zero, bg.noise[3] == 0.0 || bg.noise[..3].contains(&0.0), "sigma {sigma}");
+            if sigma <= 0.5 {
+                assert!(n.zero && bg.noise[3] == 0.0 && a.dynamic_range.is_none(), "sigma {sigma}");
+            }
+        }
+    }
+
+    #[test]
+    fn coarse_and_reliable_adu_noise() {
+        // Between 2 and 4 steps the estimate moves in jumps of 1.05 ADU.
+        let bg = background_of(&adu(512, 512, 1000.0, 2.5));
+        let n = bg.noise_reliability;
+        assert_eq!(n.quality, NoiseQuality::Coarse, "{n:?}");
+        assert!(!n.zero && n.resolution >= NOISE_UNRELIABLE_BELOW && n.resolution < NOISE_COARSE_BELOW, "{n:?}");
+        assert!(bg.sky.issues.noise_coarse && !bg.sky.issues.noise_unreliable, "{:?}", bg.sky);
+        assert_eq!(bg.sky.confidence, SkyConfidence::Uncertain, "{:?}", bg.sky);
+        // From 4 steps on the estimate is within about 16 %.
+        let bg = background_of(&adu(512, 512, 1000.0, 8.0));
+        let n = bg.noise_reliability;
+        assert_eq!(n.quality, NoiseQuality::Reliable, "{n:?}");
+        close(bg.noise[3] * 65535.0, 8.0, 0.16 * 8.0);
+        assert_eq!(bg.sky.confidence, SkyConfidence::Reliable, "{:?}", bg.sky);
+    }
+
+    #[test]
+    fn noise_reliability_follows_the_noisiest_resolved_channel() {
+        // Quantised per channel: the cleanest channel decides.
+        let rgb = |sigma: [f64; 3]| Img {
+            w: 512,
+            h: 512,
+            px: (0..512 * 512).map(|i| [0, 1, 2].map(|c| ((1000.0 + sigma[c] * gauss(i * 3 + c)).round() / 65535.0) as f32)).collect(),
+        };
+        let n = background_of(&rgb([8.0, 10.0, 12.0])).noise_reliability;
+        assert_eq!(n.quality, NoiseQuality::Reliable, "{n:?}");
+        let bg = background_of(&rgb([8.0, 10.0, 0.5]));
+        assert_eq!((bg.noise_reliability.quality, bg.noise_reliability.zero), (NoiseQuality::Unreliable, true));
+        assert_eq!(bg.sky.confidence, SkyConfidence::Unreliable);
+    }
+
+    #[test]
+    fn float_data_is_not_mistaken_for_quantised() {
+        // Very low noise, but a continuous scale: no quantisation step to be limited by.
+        let n = background_of(&sky(512, 512, 0.01, 1e-6, |_, _| 0.0)).noise_reliability;
+        assert_eq!(n.quality, NoiseQuality::Reliable, "{n:?}");
+    }
+
+    #[test]
+    fn constant_and_noiseless_images_have_unmeasurable_noise() {
+        let a = run(&grey(512, 512, |_, _| 0.5));
+        let bg = a.background.unwrap();
+        assert_eq!(bg.noise, [0.0; 4]);
+        let (n, s) = (bg.noise_reliability, bg.sky);
+        assert_eq!((n.quality, n.zero, n.resolution, n.step), (NoiseQuality::Unreliable, true, 0.0, [0.0; 3]));
+        sums_to_one(&s);
+        assert_eq!((s.sky_fraction, s.signal_fraction, s.below_fraction), (1.0, 0.0, 0.0));
+        assert_eq!((s.confidence, s.gradient), (SkyConfidence::Unreliable, 0.0));
+        assert!(s.issues.noise_unreliable && !s.issues.estimate_biased, "{s:?}");
+        assert!(a.dynamic_range.is_none());
+    }
+
+    #[test]
+    fn too_few_tiles_cannot_support_a_surface() {
+        // 2 x 2 tiles.
+        let s = background_of(&sky(128, 128, 0.1, 0.01, |_, _| 0.0)).sky;
+        sums_to_one(&s);
+        assert_eq!(s.tiles, 4);
+        assert!(s.issues.few_tiles && s.confidence == SkyConfidence::Unreliable, "{s:?}");
+        // Just enough tiles.
+        let s = background_of(&sky(6 * 64, 4 * 64, 0.1, 0.01, |_, _| 0.0)).sky;
+        assert_eq!(s.tiles, MIN_TILES);
+        assert!(!s.issues.few_tiles, "{s:?}");
+    }
+
+    #[test]
+    fn a_single_row_or_column_of_tiles_is_solvable() {
+        for (w, h) in [(2048, 64), (64, 2048)] {
+            let s = background_of(&sky(w, h, 0.05, 0.002, |x, y| 0.1 * (x + y) as f64 / (w + h - 64) as f64)).sky;
+            sums_to_one(&s);
+            assert_eq!(s.tiles, 32);
+            assert!(s.sky_fraction >= 0.95 && s.gradient.is_finite(), "{w}x{h}: {s:?}");
+            close(s.gradient, 0.1 * (2048.0 - 64.0) / (2048.0 + 64.0 - 64.0), 0.005);
+        }
+    }
+
+    #[test]
+    fn empty_borders_are_not_tiles() {
+        let mut img = sky(1280, 640, 0.1, 0.01, |_, _| 0.0);
+        for (i, p) in img.px.iter_mut().enumerate() {
+            let (x, y) = (i % 1280, i / 1280);
+            if !(128..1152).contains(&x) || !(128..512).contains(&y) {
+                *p = [0.0; 3];
+            }
+        }
+        let s = background_of(&img).sky;
+        sums_to_one(&s);
+        // 16 x 6 tiles are inside the picture.
+        assert_eq!(s.tiles, 96);
+        assert!(s.sky_fraction >= 0.97 && s.confidence == SkyConfidence::Reliable, "{s:?}");
+    }
+
+    #[test]
+    fn sky_measurements_are_deterministic() {
+        let img = sky(1280, 640, 0.1, 0.01, |x, _| if x < 1024 { 0.05 } else { 0.0 });
+        let (a, b) = (background_of(&img), background_of(&img));
+        assert_eq!(a.sky, b.sky);
+        assert_eq!(a.noise_reliability, b.noise_reliability);
+        assert_eq!(a.sky.level.to_bits(), b.sky.level.to_bits());
+        assert_eq!(a.sky.gradient.to_bits(), b.sky.gradient.to_bits());
+    }
+
+    #[test]
+    fn plane_fits_are_exact_where_they_can_be() {
+        let pts: Vec<[f64; 3]> = (0..10).flat_map(|y| (0..10).map(move |x| [x as f64 / 10.0, y as f64 / 10.0, 2.0 + 3.0 * x as f64 / 10.0 - y as f64 / 10.0])).collect();
+        let p = fit_plane(&pts, |_| 1.0);
+        close(p[0], 2.0, 1e-6);
+        close(p[1], 3.0, 1e-6);
+        close(p[2], -1.0, 1e-6);
+        // A quantile plane through points with one-sided outliers stays on the bulk.
+        let mut noisy = pts.clone();
+        noisy.iter_mut().step_by(3).for_each(|p| p[2] += 5.0);
+        let q = lower_plane(&noisy, 0.125);
+        assert!((q[0] - 2.0).abs() < 0.1 && (q[1] - 3.0).abs() < 0.1 && (q[2] + 1.0).abs() < 0.1, "{q:?}");
+        // No weight at all, and a degenerate layout, do not blow up.
+        assert_eq!(fit_plane(&pts, |_| 0.0), [0.0; 3]);
+        let row: Vec<[f64; 3]> = (0..8).map(|x| [x as f64 / 8.0, 0.5, 1.0]).collect();
+        assert!(fit_plane(&row, |_| 1.0).iter().all(|v| v.is_finite()));
     }
 
     /// Timing on a 24 Mpx colour frame: `cargo test --release -- --ignored --nocapture`.
