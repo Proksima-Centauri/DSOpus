@@ -1,0 +1,654 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090b10">
+  <meta name="description" content="DSOpus — prosty, uporządkowany workflow do obróbki astrofotografii. Od surowego FITS do gotowego obrazu.">
+  <title>DSOpus — Astrofotografia, bez zbędnej złożoności</title>
+  <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/Proksima-Centauri/DSOpus/main/data/icon.png">
+  <link rel="preconnect" href="https://raw.githubusercontent.com">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #090b10;
+      --bg-soft: #0e1119;
+      --panel: rgba(18, 22, 32, .82);
+      --panel-solid: #121722;
+      --line: rgba(255,255,255,.085);
+      --line-strong: rgba(255,255,255,.14);
+      --text: #f3f5fa;
+      --muted: #9aa4b6;
+      --muted-2: #687387;
+      --accent: #a9a0ff;
+      --accent-2: #7d8cff;
+      --cyan: #8edbe0;
+      --green: #9bd6b2;
+      --radius: 22px;
+      --max: 1160px;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; scroll-padding-top: 90px; }
+    body { margin: 0; min-width: 320px; background: var(--bg); color: var(--text); line-height: 1.55; -webkit-font-smoothing: antialiased; }
+    a { color: inherit; text-decoration: none; }
+    button { font: inherit; }
+    ::selection { background: rgba(169,160,255,.28); color: #fff; }
+    .container { width: min(var(--max), calc(100% - 48px)); margin-inline: auto; }
+    .site-header { position: sticky; top: 0; z-index: 20; height: 76px; border-bottom: 1px solid rgba(255,255,255,.055); background: rgba(9,11,16,.76); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); }
+    .nav { height: 100%; display: flex; align-items: center; justify-content: space-between; gap: 28px; }
+    .brand { display: inline-flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 680; letter-spacing: -.65px; }
+    .brand img { width: 34px; height: 34px; object-fit: contain; border-radius: 10px; }
+    .brand-fallback { display: none; width: 34px; height: 34px; place-items: center; border: 1px solid var(--line-strong); border-radius: 10px; color: var(--accent); font-weight: 750; }
+    .nav-links { display: flex; align-items: center; gap: 31px; margin-left: auto; }
+    .nav-links a { color: #abb3c2; font-size: 13px; transition: color .2s ease; }
+    .nav-links a:hover { color: #fff; }
+    .nav-actions { display: flex; align-items: center; gap: 12px; }
+    .lang-switch { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: rgba(255,255,255,.035); }
+    .lang-switch button { min-width: 34px; padding: 5px 8px; border: 0; border-radius: 999px; color: #8e98aa; background: transparent; font-size: 10px; font-weight: 750; cursor: pointer; }
+    .lang-switch button[aria-pressed="true"] { color: #fff; background: rgba(169,160,255,.2); }
+    .button { display: inline-flex; min-height: 46px; align-items: center; justify-content: center; gap: 10px; padding: 0 19px; border: 1px solid transparent; border-radius: 999px; font-size: 13px; font-weight: 650; letter-spacing: -.1px; transition: transform .2s ease, border-color .2s ease, background .2s ease, box-shadow .2s ease; cursor: pointer; }
+    .button:hover { transform: translateY(-2px); }
+    .button-primary { color: #10111a; background: linear-gradient(135deg, #d2ccff, #a9b9ff); box-shadow: 0 8px 30px rgba(139,139,255,.18); }
+    .button-primary:hover { box-shadow: 0 10px 38px rgba(139,139,255,.28); }
+    .button-quiet { color: #e8ebf3; border-color: var(--line-strong); background: rgba(255,255,255,.035); }
+    .button-quiet:hover { border-color: rgba(255,255,255,.28); background: rgba(255,255,255,.07); }
+    .button svg { width: 15px; height: 15px; }
+    .menu-toggle { display: none; width: 42px; height: 42px; border: 1px solid var(--line); border-radius: 50%; color: var(--text); background: transparent; cursor: pointer; }
+
+    .hero { position: relative; overflow: hidden; min-height: 690px; padding: 96px 0 84px; isolation: isolate; }
+    .hero::before { position: absolute; z-index: -2; top: -290px; left: 50%; width: 1050px; height: 860px; content: ""; transform: translateX(-50%); background: radial-gradient(ellipse at 50% 43%, rgba(101,94,189,.21), rgba(50,76,125,.09) 37%, transparent 69%); filter: blur(15px); }
+    #starfield { position: absolute; z-index: -1; inset: 0; width: 100%; height: 100%; opacity: .8; pointer-events: none; }
+    .hero-copy { position: relative; max-width: 790px; margin: 0 auto 54px; text-align: center; }
+    .eyebrow { display: inline-flex; align-items: center; gap: 9px; margin-bottom: 23px; color: #c1c6d5; font-size: 10px; font-weight: 750; letter-spacing: 1.9px; text-transform: uppercase; }
+    .eyebrow::before { width: 22px; height: 1px; content: ""; background: linear-gradient(90deg, transparent, var(--accent)); }
+    .eyebrow::after { width: 22px; height: 1px; content: ""; background: linear-gradient(90deg, var(--accent), transparent); }
+    h1 { max-width: 850px; margin: 0 auto; font-size: clamp(42px, 6.4vw, 76px); line-height: 1.045; letter-spacing: -4.1px; font-weight: 650; }
+    .gradient-text { color: transparent; background: linear-gradient(100deg, #f8f8ff 8%, #c7c1ff 49%, #9cc9e8 100%); background-clip: text; -webkit-background-clip: text; }
+    .hero-lead { max-width: 590px; margin: 25px auto 0; color: #aab3c4; font-size: 16px; line-height: 1.75; }
+    .hero-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; margin-top: 31px; }
+    .hero-meta { display: flex; align-items: center; justify-content: center; gap: 19px; margin-top: 24px; color: #758096; font-size: 11px; }
+    .hero-meta span { display: inline-flex; align-items: center; gap: 7px; }
+    .hero-meta i { width: 4px; height: 4px; border-radius: 50%; background: #647086; }
+
+    .app-showcase { position: relative; width: min(940px, 100%); margin: 0 auto; padding: 1px; border: 1px solid rgba(190,190,255,.19); border-radius: 19px; background: linear-gradient(140deg, rgba(174,167,255,.23), rgba(255,255,255,.045) 40%, rgba(113,169,210,.16)); box-shadow: 0 36px 100px rgba(0,0,0,.58), 0 0 80px rgba(115,112,210,.09); }
+    .app-window { overflow: hidden; border-radius: 18px; background: #10141d; }
+    .app-topbar { height: 43px; display: flex; align-items: center; justify-content: space-between; padding: 0 15px; border-bottom: 1px solid rgba(255,255,255,.06); background: #171c27; }
+    .window-dots { display: flex; gap: 6px; }
+    .window-dots b { width: 7px; height: 7px; border-radius: 50%; background: #424a5a; }
+    .app-title { color: #9da7ba; font-size: 10px; letter-spacing: .3px; }
+    .app-top-right { color: #737f93; font-size: 9px; }
+    .app-body { display: grid; grid-template-columns: 178px minmax(0,1fr) 205px; min-height: 320px; }
+    .app-sidebar { padding: 18px 12px; border-right: 1px solid rgba(255,255,255,.055); background: #111620; }
+    .side-label { margin: 0 0 12px 8px; color: #647087; font-size: 8px; font-weight: 750; letter-spacing: 1.2px; text-transform: uppercase; }
+    .workflow-item { display: flex; align-items: center; gap: 9px; margin: 3px 0; padding: 8px 8px; border-radius: 8px; color: #9aa5b7; font-size: 9px; }
+    .workflow-item.active { color: #e4e3ff; background: rgba(156,148,255,.14); }
+    .workflow-item.done .step-number { color: #a2d9bf; border-color: rgba(162,217,191,.3); }
+    .step-number { display: grid; width: 18px; height: 18px; flex: 0 0 18px; place-items: center; border: 1px solid rgba(255,255,255,.14); border-radius: 6px; color: #7e899e; font-size: 8px; }
+    .workflow-item.active .step-number { color: #e5e0ff; border-color: rgba(173,164,255,.5); background: rgba(173,164,255,.16); }
+    .app-canvas-wrap { display: grid; min-width: 0; padding: 15px; place-items: center; background: radial-gradient(ellipse at 50% 40%, rgba(72,79,128,.14), transparent 68%), #0b0f17; }
+    .astro-frame { position: relative; overflow: hidden; width: 100%; max-width: 480px; aspect-ratio: 1.74; border: 1px solid rgba(255,255,255,.1); border-radius: 7px; background: #080b14; box-shadow: 0 16px 35px rgba(0,0,0,.35); }
+    .astro-frame svg { display: block; width: 100%; height: 100%; }
+    .frame-caption { position: absolute; bottom: 8px; left: 9px; color: rgba(228,232,245,.72); font-size: 7px; letter-spacing: .35px; text-shadow: 0 1px 5px #000; }
+    .canvas-footer { display: flex; width: 100%; max-width: 480px; justify-content: space-between; margin-top: 9px; color: #6f7a8e; font-size: 8px; }
+    .app-controls { padding: 18px 13px; border-left: 1px solid rgba(255,255,255,.055); background: #111620; }
+    .control-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; color: #dfe3ef; font-size: 10px; font-weight: 650; }
+    .control-heading span:last-child { color: #8c82dc; font-size: 8px; font-weight: 500; }
+    .mock-control { margin-bottom: 16px; }
+    .mock-control-head { display: flex; justify-content: space-between; margin-bottom: 7px; color: #9aa5b8; font-size: 8px; }
+    .mock-control-head span:last-child { color: #d3d8e6; }
+    .slider { position: relative; height: 3px; border-radius: 9px; background: #343c4d; }
+    .slider::before { position: absolute; top: -3px; left: var(--pos); width: 9px; height: 9px; border: 2px solid #d5d1ff; border-radius: 50%; content: ""; background: #8f88d9; box-shadow: 0 0 0 3px rgba(157,148,255,.12); }
+    .mini-chip { display: inline-flex; padding: 5px 8px; border: 1px solid rgba(255,255,255,.1); border-radius: 6px; color: #aeb8c9; font-size: 8px; }
+    .app-bottom { display: flex; align-items: center; justify-content: space-between; padding: 9px 14px; border-top: 1px solid rgba(255,255,255,.055); color: #778398; background: #111620; font-size: 8px; }
+    .app-bottom strong { color: #9bd6b2; font-weight: 550; }
+
+    .trust-strip { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: rgba(255,255,255,.014); }
+    .trust-items { display: grid; grid-template-columns: repeat(4,1fr); gap: 18px; padding: 23px 0; }
+    .trust-item { display: flex; align-items: center; justify-content: center; gap: 10px; color: #a7b0c1; font-size: 11px; }
+    .trust-item svg { width: 17px; height: 17px; color: #aaa4ff; }
+
+    section { position: relative; }
+    .section { padding: 112px 0; }
+    .section-heading { max-width: 680px; margin: 0 auto 52px; text-align: center; }
+    .section-kicker { margin-bottom: 13px; color: #aaa1f6; font-size: 10px; font-weight: 750; letter-spacing: 1.8px; text-transform: uppercase; }
+    h2 { margin: 0; font-size: clamp(32px, 4vw, 48px); line-height: 1.13; letter-spacing: -2px; font-weight: 620; }
+    .section-heading p { max-width: 550px; margin: 17px auto 0; color: var(--muted); font-size: 14px; line-height: 1.8; }
+    .workflow-grid { display: grid; grid-template-columns: repeat(4,1fr); gap: 13px; }
+    .workflow-card { position: relative; min-height: 190px; padding: 23px 21px; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(145deg, rgba(255,255,255,.035), rgba(255,255,255,.012)); transition: transform .25s ease, border-color .25s ease, background .25s ease; }
+    .workflow-card:hover { transform: translateY(-4px); border-color: rgba(169,160,255,.27); background: linear-gradient(145deg, rgba(169,160,255,.08), rgba(255,255,255,.015)); }
+    .workflow-card:last-child { grid-column: span 1; }
+    .workflow-card::after { position: absolute; right: -34px; bottom: -62px; width: 130px; height: 130px; border: 1px solid rgba(169,160,255,.08); border-radius: 50%; content: ""; box-shadow: 0 0 0 17px rgba(169,160,255,.018), 0 0 0 34px rgba(169,160,255,.012); }
+    .card-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 27px; }
+    .card-icon { display: grid; width: 37px; height: 37px; place-items: center; border: 1px solid rgba(169,160,255,.18); border-radius: 11px; color: #bab4ff; background: rgba(169,160,255,.075); }
+    .card-icon svg { width: 18px; height: 18px; }
+    .card-index { color: #637086; font-size: 10px; letter-spacing: 1px; }
+    .workflow-card h3 { margin: 0 0 7px; font-size: 14px; font-weight: 640; letter-spacing: -.2px; }
+    .workflow-card p { max-width: 220px; margin: 0; color: #8994a8; font-size: 11px; line-height: 1.7; }
+    .workflow-note { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 28px; color: #818ca0; font-size: 11px; text-align: center; }
+    .workflow-note svg { width: 15px; height: 15px; color: var(--green); }
+
+    .feature-section { padding: 105px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.015), transparent 60%); }
+    .feature-layout { display: grid; grid-template-columns: .9fr 1.1fr; gap: 78px; align-items: center; }
+    .feature-copy .section-kicker { text-align: left; }
+    .feature-copy h2 { max-width: 440px; }
+    .feature-copy > p { max-width: 440px; margin: 20px 0 0; color: var(--muted); font-size: 14px; line-height: 1.85; }
+    .feature-list { display: grid; gap: 17px; margin-top: 29px; }
+    .feature-list-item { display: flex; gap: 12px; color: #c8cfdd; font-size: 12px; }
+    .feature-list-item svg { width: 17px; height: 17px; flex: 0 0 17px; margin-top: 1px; color: #a6a0f3; }
+    .feature-visual { position: relative; min-height: 405px; padding: 24px; overflow: hidden; border: 1px solid rgba(255,255,255,.09); border-radius: 22px; background: radial-gradient(ellipse at 72% 25%, rgba(113,106,197,.16), transparent 42%), #10141d; }
+    .feature-visual::before { position: absolute; top: 52px; right: -90px; width: 300px; height: 300px; border: 1px solid rgba(173,163,255,.1); border-radius: 50%; content: ""; box-shadow: 0 0 0 26px rgba(173,163,255,.025), 0 0 0 52px rgba(173,163,255,.018); }
+    .feature-visual-head { position: relative; display: flex; justify-content: space-between; color: #aeb8c8; font-size: 10px; }
+    .feature-visual-head span:last-child { color: #7f8ba0; }
+    .mask-demo { position: relative; display: grid; grid-template-columns: 1fr 112px; gap: 18px; align-items: center; margin-top: 39px; }
+    .mask-preview { position: relative; overflow: hidden; aspect-ratio: 1.28; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; background: radial-gradient(ellipse at 40% 50%, rgba(162,144,240,.3), transparent 31%), radial-gradient(ellipse at 62% 55%, rgba(82,138,178,.23), transparent 33%), #080b12; }
+    .mask-preview::before { position: absolute; inset: 0; content: ""; background: radial-gradient(ellipse at 40% 50%, transparent 0 18%, rgba(8,10,16,.45) 19% 23%, transparent 24%), radial-gradient(ellipse at 58% 51%, rgba(183,167,255,.32), transparent 35%); filter: blur(8px); }
+    .mask-preview::after { position: absolute; inset: 0; content: ""; opacity: .6; background-image: radial-gradient(1px 1px at 12% 18%, #fff, transparent), radial-gradient(1px 1px at 29% 71%, #fff, transparent), radial-gradient(1px 1px at 81% 26%, #fff, transparent), radial-gradient(1px 1px at 67% 78%, #fff, transparent), radial-gradient(1px 1px at 91% 61%, #fff, transparent); }
+    .mask-overlay { position: absolute; z-index: 1; top: 12%; left: 13%; width: 65%; height: 73%; border: 1px solid rgba(186,179,255,.8); border-radius: 48% 52% 43% 57%; background: rgba(150,139,255,.12); box-shadow: 0 0 25px rgba(164,151,255,.16), inset 0 0 35px rgba(164,151,255,.13); transform: rotate(-17deg); }
+    .mask-controls { position: relative; display: grid; gap: 16px; }
+    .mask-control { display: grid; gap: 7px; }
+    .mask-control label { color: #a5afc0; font-size: 8px; }
+    .mask-control .slider { height: 3px; }
+    .mask-legend { position: relative; display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+    .mask-legend span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255,255,255,.08); border-radius: 7px; color: #919db1; font-size: 8px; }
+    .mask-legend i { width: 6px; height: 6px; border-radius: 50%; background: #a7a0ef; }
+
+    .format-band { padding: 64px 0; }
+    .format-inner { display: grid; grid-template-columns: 1fr auto; gap: 40px; align-items: center; padding: 29px 34px; border: 1px solid var(--line); border-radius: 18px; background: rgba(255,255,255,.025); }
+    .format-inner h3 { margin: 0; font-size: 17px; font-weight: 620; letter-spacing: -.4px; }
+    .format-inner p { margin: 6px 0 0; color: var(--muted); font-size: 11px; }
+    .format-pills { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+    .format-pills span { padding: 8px 12px; border: 1px solid rgba(255,255,255,.1); border-radius: 8px; color: #d6dbea; background: rgba(255,255,255,.025); font-size: 10px; font-weight: 700; letter-spacing: .35px; }
+
+    .simplicity { padding: 85px 0 110px; }
+    .simplicity-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 14px; }
+    .simplicity-card { padding: 26px 24px; border-top: 1px solid rgba(173,164,255,.24); background: linear-gradient(180deg, rgba(173,164,255,.05), transparent 80%); }
+    .simplicity-card h3 { margin: 0 0 9px; font-size: 14px; font-weight: 630; }
+    .simplicity-card p { margin: 0; color: #929daf; font-size: 11px; line-height: 1.8; }
+
+    .cta-section { padding: 0 0 110px; }
+    .cta-card { position: relative; overflow: hidden; padding: 68px 35px; border: 1px solid rgba(184,177,255,.17); border-radius: 24px; background: radial-gradient(ellipse at 50% 125%, rgba(114,105,193,.25), transparent 57%), linear-gradient(135deg, rgba(255,255,255,.045), rgba(255,255,255,.015)); text-align: center; }
+    .cta-card::before, .cta-card::after { position: absolute; width: 240px; height: 240px; border: 1px solid rgba(172,165,255,.09); border-radius: 50%; content: ""; }
+    .cta-card::before { top: -174px; left: -83px; box-shadow: 0 0 0 20px rgba(172,165,255,.018), 0 0 0 40px rgba(172,165,255,.012); }
+    .cta-card::after { right: -92px; bottom: -193px; box-shadow: 0 0 0 20px rgba(172,165,255,.018), 0 0 0 40px rgba(172,165,255,.012); }
+    .cta-card h2 { position: relative; max-width: 620px; margin: auto; font-size: clamp(31px,4vw,44px); }
+    .cta-card p { position: relative; max-width: 490px; margin: 15px auto 26px; color: #a5afc0; font-size: 13px; }
+    .cta-actions { position: relative; display: flex; flex-wrap: wrap; justify-content: center; gap: 11px; }
+    .cta-note { position: relative; margin-top: 18px; color: #707c90; font-size: 10px; }
+
+    .downloads-section { padding: 18px 0 105px; }
+    .downloads-card { position: relative; isolation: isolate; overflow: hidden; padding: 66px 38px 58px; border: 1px solid rgba(184,177,255,.22); border-radius: 25px; background: radial-gradient(ellipse at 50% 115%, rgba(114,105,193,.27), transparent 58%), radial-gradient(ellipse at 85% 15%, rgba(104,158,190,.09), transparent 40%), linear-gradient(135deg, rgba(255,255,255,.055), rgba(255,255,255,.012)); text-align: center; box-shadow: 0 25px 85px rgba(0,0,0,.2); }
+    .downloads-orbit { position: absolute; z-index: -1; top: -190px; left: 50%; width: 580px; height: 360px; transform: translateX(-50%); border: 1px solid rgba(173,164,255,.1); border-radius: 50%; box-shadow: 0 0 0 24px rgba(173,164,255,.018), 0 0 0 50px rgba(173,164,255,.012); }
+    .downloads-copy { position: relative; max-width: 720px; margin: auto; }
+    .mac-priority { display: inline-flex; align-items: center; gap: 9px; margin: 3px 0 20px; padding: 8px 13px; border: 1px solid rgba(169,160,255,.25); border-radius: 999px; color: #d7d2ff; background: rgba(169,160,255,.09); font-size: 10px; font-weight: 800; letter-spacing: 1.15px; }
+    .apple-mark { display: inline-grid; width: 17px; height: 17px; place-items: center; border-radius: 50%; color: #10111a; background: linear-gradient(135deg,#e4e0ff,#9daaff); font-size: 9px; }
+    .downloads-card h2 { position: relative; font-size: clamp(35px,5vw,55px); }
+    .downloads-card p { max-width: 550px; margin: 18px auto 26px; color: #a5afc0; font-size: 13px; line-height: 1.85; }
+    .download-grid { position: relative; display: grid; grid-template-columns: repeat(auto-fit,minmax(230px,1fr)); gap: 16px; max-width: 960px; margin: 34px auto 0; text-align: left; }
+    .download-tile { position: relative; display: flex; aspect-ratio: 1 / 1; min-height: 0; flex-direction: column; align-items: flex-start; justify-content: flex-start; padding: 20px 18px 17px; border: 1px solid rgba(164,177,200,.14); border-radius: 17px; background: rgba(10,14,24,.58); box-shadow: inset 0 1px rgba(255,255,255,.035); transition: transform .25s ease,border-color .25s ease,background .25s ease; }
+    .download-tile:hover { transform: translateY(-4px); border-color: rgba(173,164,255,.34); background: rgba(18,22,36,.82); }
+    .download-tile.mac-tile { border-color: rgba(173,164,255,.43); background: linear-gradient(155deg,rgba(127,116,218,.17),rgba(12,16,27,.72) 58%); box-shadow: 0 12px 35px rgba(83,73,170,.13),inset 0 1px rgba(255,255,255,.07); }
+    .tile-badge { position: absolute; top: 13px; right: 13px; padding: 5px 8px; border: 1px solid rgba(180,170,255,.24); border-radius: 999px; color: #d7d2ff; background: rgba(153,140,255,.11); font-size: 8px; font-weight: 800; letter-spacing: .7px; text-transform: uppercase; }
+    .beta-badge { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 13px; color: #aeb8ca; font-size: 9px; font-weight: 750; letter-spacing: .9px; text-transform: uppercase; }
+    .beta-badge::before { content: ""; width: 6px; height: 6px; flex: 0 0 6px; border-radius: 50%; background: #a99cff; box-shadow: 0 0 9px rgba(169,156,255,.75); }
+    .os-mark { display: grid; width: 54px; height: 54px; flex: 0 0 54px; place-items: center; margin: 12px 0 15px; border: 1px solid rgba(185,195,215,.12); border-radius: 13px; color: #e8ebf5; background: rgba(255,255,255,.055); }
+    .os-mark svg { width: 35px; height: 35px; }
+    .download-tile h3 { margin: 0 0 5px; color: #f0f2f8; font-size: 16px; font-weight: 680; letter-spacing: -.3px; }
+    .download-tile p { margin: 0 0 19px; color: #8793a7; font-size: 10px; line-height: 1.5; }
+    .tile-button { display: inline-flex; min-height: 38px; align-items: center; justify-content: center; gap: 8px; margin-top: auto; padding: 0 14px; border: 1px solid rgba(180,190,210,.17); border-radius: 9px; color: #e1e5ef; background: rgba(255,255,255,.065); font-size: 10px; font-weight: 700; text-decoration: none; transition: background .2s,border-color .2s; }
+    .tile-button:hover { border-color: rgba(190,181,255,.4); background: rgba(173,164,255,.13); }
+    .mac-download-options { display: flex; flex-wrap: wrap; gap: 7px; width: 100%; margin-top: auto; }
+    .mac-download-options .tile-button { flex: 1 1 auto; margin-top: 0; padding: 0 9px; font-size: 9px; }
+    .tile-status { margin-top: auto; color: #788398; font-size: 10px; line-height: 1.5; }
+    .mac-tile .tile-button { border-color: transparent; color: #111321; background: linear-gradient(110deg,#e1ddff,#aebcff); }
+    .mac-tile .tile-button:hover { background: linear-gradient(110deg,#f0edff,#c5ceff); }
+    .tile-button[aria-disabled="true"] { cursor: default; opacity: .48; }
+    .downloads-card .cta-note { margin-top: 20px; }
+    @media (max-width: 900px) { .download-grid { grid-template-columns: repeat(2,minmax(0,1fr)); max-width: 520px; gap: 13px; } .download-tile { aspect-ratio: 1 / 1; padding: 18px; } .os-mark { margin: 8px 0 12px; } .download-tile p { margin-bottom: 12px; } } @media (max-width: 520px) { .download-grid { grid-template-columns: minmax(0,1fr); max-width: 340px; gap: 12px; } .download-tile { padding: 18px; } .download-tile h3 { font-size: 16px; } .download-tile p { font-size: 10px; } .tile-button { min-height: 36px; padding: 0 12px; font-size: 10px; } .beta-badge { margin-bottom: 9px; } .os-mark { width: 50px; height: 50px; flex-basis: 50px; margin: 7px 0 11px; } .os-mark svg { width: 32px; height: 32px; } .tile-badge { top: 10px; right: 10px; } }
+    .site-footer { padding: 26px 0 31px; border-top: 1px solid var(--line); }
+    .footer-inner { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 18px; }
+    .footer-brand { display: flex; align-items: center; gap: 9px; color: #dce1ec; font-size: 12px; font-weight: 650; }
+    .footer-brand img { width: 23px; height: 23px; border-radius: 6px; }
+    .footer-copy { color: #69758a; font-size: 10px; }
+    .footer-links { display: flex; gap: 19px; color: #8994a7; font-size: 10px; }
+    .footer-links a:hover { color: #fff; }
+
+    .reveal { opacity: 0; transform: translateY(17px); transition: opacity .65s ease, transform .65s ease; }
+    .reveal.visible { opacity: 1; transform: translateY(0); }
+    @media (prefers-reduced-motion: reduce) { *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; } .reveal { opacity: 1; transform: none; } }
+    @media (max-width: 900px) {
+      .nav-links { gap: 19px; }
+      .nav-links a { font-size: 12px; }
+      .app-body { grid-template-columns: 155px minmax(0,1fr); }
+      .app-controls { display: none; }
+      .workflow-grid { grid-template-columns: repeat(2,1fr); }
+      .feature-layout { gap: 38px; }
+    }
+    @media (max-width: 680px) {
+      .container { width: min(100% - 34px, var(--max)); }
+      .site-header { height: 67px; }
+      .nav-links { position: absolute; top: 67px; right: 0; left: 0; display: none; flex-direction: column; align-items: stretch; gap: 0; padding: 9px 17px 17px; border-bottom: 1px solid var(--line); background: rgba(9,11,16,.97); }
+      .nav-links.open { display: flex; }
+      .nav-links a { padding: 12px 8px; font-size: 13px; }
+      .nav-actions > .button { display: none; }
+      .menu-toggle { display: grid; place-items: center; }
+      .hero { min-height: 0; padding: 77px 0 59px; }
+      .hero-copy { margin-bottom: 37px; }
+      .eyebrow { font-size: 9px; letter-spacing: 1.45px; }
+      h1 { font-size: clamp(39px, 11vw, 58px); letter-spacing: -2.7px; }
+      .hero-lead { max-width: 440px; font-size: 14px; }
+      .hero-meta { flex-wrap: wrap; gap: 10px 13px; font-size: 10px; }
+      .app-body { grid-template-columns: 1fr; }
+      .app-sidebar { display: none; }
+      .app-canvas-wrap { padding: 10px; }
+      .app-bottom { font-size: 7px; }
+      .trust-items { grid-template-columns: repeat(2,1fr); gap: 16px 6px; padding: 20px 0; }
+      .trust-item { justify-content: flex-start; font-size: 10px; }
+      .section { padding: 78px 0; }
+      .section-heading { margin-bottom: 34px; }
+      h2 { letter-spacing: -1.35px; }
+      .section-heading p { font-size: 12px; }
+      .workflow-grid { gap: 9px; }
+      .workflow-card { min-height: 172px; padding: 17px 15px; }
+      .card-top { margin-bottom: 20px; }
+      .workflow-card h3 { font-size: 12px; }
+      .workflow-card p { font-size: 10px; }
+      .workflow-note { align-items: flex-start; font-size: 10px; line-height: 1.65; }
+      .feature-section { padding: 76px 0; }
+      .feature-layout { grid-template-columns: 1fr; gap: 33px; }
+      .feature-copy h2 { max-width: 520px; }
+      .feature-copy > p { font-size: 12px; }
+      .feature-visual { min-height: 330px; padding: 17px; }
+      .mask-demo { grid-template-columns: 1fr 92px; gap: 11px; margin-top: 35px; }
+      .format-band { padding: 35px 0; }
+      .format-inner { grid-template-columns: 1fr; gap: 20px; padding: 23px; }
+      .format-pills { justify-content: flex-start; }
+      .simplicity { padding: 67px 0 80px; }
+      .simplicity-grid { grid-template-columns: 1fr; gap: 4px; }
+      .simplicity-card { padding: 20px 18px; }
+      .downloads-section { padding: 5px 0 75px; }
+      .downloads-card { padding: 48px 20px 42px; }
+      .downloads-card p { font-size: 12px; }
+      .other-platforms { flex-wrap: wrap; }
+      .footer-inner { align-items: flex-start; flex-direction: column; }
+      .footer-links { flex-wrap: wrap; }
+    }
+    @media (max-width: 390px) {
+      .brand { font-size: 17px; }
+      .workflow-grid { grid-template-columns: 1fr 1fr; }
+      .workflow-card { min-height: 185px; }
+      .hero-actions { flex-direction: column; align-items: stretch; }
+      .hero-actions .button { width: 100%; }
+      .hero-meta { max-width: 290px; margin-inline: auto; }
+    }
+
+    /* Before / after comparison — added without changing the existing design */
+    .comparison-section { padding: 82px 0 94px; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); background: linear-gradient(180deg, rgba(255,255,255,.012), transparent 55%); }
+    .comparison-shell { width: min(850px, 100%); margin: 0 auto; }
+    .comparison-frame { --split: 50%; position: relative; overflow: hidden; width: 100%; aspect-ratio: 16 / 9; border: 1px solid rgba(190,190,255,.19); border-radius: 16px; background: #080b12; box-shadow: 0 28px 75px rgba(0,0,0,.42), 0 0 55px rgba(115,112,210,.07); }
+    .comparison-frame img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: contain; user-select: none; pointer-events: none; }
+    .comparison-frame .comparison-after { clip-path: inset(0 0 0 var(--split)); }
+    .comparison-range { position: absolute; z-index: 5; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+    .comparison-line { position: absolute; z-index: 3; top: 0; bottom: 0; left: var(--split); width: 1px; background: rgba(255,255,255,.92); box-shadow: 0 0 12px rgba(0,0,0,.6); pointer-events: none; }
+    .comparison-knob { position: absolute; z-index: 4; top: 50%; left: var(--split); display: grid; width: 40px; height: 40px; place-items: center; transform: translate(-50%,-50%); border: 1px solid rgba(255,255,255,.75); border-radius: 50%; color: #fff; background: rgba(15,18,28,.82); box-shadow: 0 4px 20px rgba(0,0,0,.4); backdrop-filter: blur(12px); pointer-events: none; font-size: 17px; }
+    .comparison-tag { position: absolute; z-index: 2; top: 14px; padding: 6px 10px; border: 1px solid rgba(255,255,255,.13); border-radius: 999px; color: #eef0fa; background: rgba(9,11,16,.72); backdrop-filter: blur(10px); font-size: 9px; font-weight: 750; letter-spacing: 1px; pointer-events: none; }
+    .comparison-tag.before { left: 14px; }
+    .comparison-tag.after { right: 14px; }
+    .comparison-hint { margin: 14px 0 0; color: #758096; font-size: 10px; text-align: center; }
+    @media (max-width: 680px) { .comparison-section { padding: 65px 0 72px; } .comparison-frame { aspect-ratio: 4 / 3; border-radius: 11px; } .comparison-knob { width: 34px; height: 34px; font-size: 14px; } .comparison-tag { top: 9px; padding: 5px 8px; font-size: 8px; } .comparison-tag.before { left: 9px; } .comparison-tag.after { right: 9px; } }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="container nav">
+      <a class="brand" href="#top" aria-label="DSOpus — strona główna">
+        <img src="https://raw.githubusercontent.com/Proksima-Centauri/DSOpus/main/data/icon.png" alt="" onerror="this.style.display='none';this.nextElementSibling.style.display='grid'">
+        <span class="brand-fallback">D</span><span>DSOpus</span>
+      </a>
+      <nav class="nav-links" id="navLinks" aria-label="Główna nawigacja">
+        <a href="#workflow" data-i18n="navWorkflow">Workflow</a>
+        <a href="#features" data-i18n="navFeatures">Możliwości</a>
+        <a href="#about" data-i18n="navAbout">Dlaczego DSOpus</a>
+        <a href="#downloads" data-i18n="navDownloads">Pobierz</a>
+      </nav>
+      <div class="nav-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" data-lang="pl" aria-pressed="true">PL</button>
+          <button type="button" data-lang="en" aria-pressed="false">EN</button>
+        </div>
+        <a class="button button-quiet" href="https://github.com/Proksima-Centauri/DSOpus/releases" target="_blank" rel="noreferrer" data-i18n="navRelease">Wydania <span aria-hidden="true">↗</span></a>
+        <button class="menu-toggle" id="menuToggle" type="button" aria-label="Otwórz menu" aria-expanded="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" width="19" height="19"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      </div>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <canvas id="starfield" aria-hidden="true"></canvas>
+      <div class="container">
+        <div class="hero-copy reveal visible">
+          <div class="eyebrow" data-i18n="eyebrow">ASTROFOTOGRAFIA, W DOBRYM PORZĄDKU</div>
+          <h1><span data-i18n="heroLine1">Twoje zdjęcia</span><br><span class="gradient-text" data-i18n="heroLine2">zasługują na własny blask.</span></h1>
+          <p class="hero-lead" data-i18n="heroLead">Od pierwszego otwarcia pliku FITS do gotowego obrazu. DSOpus porządkuje obróbkę astrofotografii w prosty, siedmioetapowy proces.</p>
+          <div class="hero-actions">
+            <a class="button button-primary" href="https://github.com/Proksima-Centauri/DSOpus/releases" target="_blank" rel="noreferrer"><span data-i18n="heroPrimary">Zobacz najnowsze wydanie</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 12h14M13 5l7 7-7 7"/></svg></a>
+            <a class="button button-quiet" href="#workflow"><span data-i18n="heroSecondary">Poznaj workflow</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 5v14m-7-7 7 7 7-7"/></svg></a>
+          </div>
+          <div class="hero-meta"><span><i></i><span data-i18n="metaDesktop">Aplikacja desktopowa</span></span><i></i><span data-i18n="metaRust">Rust · GTK4</span><i></i><span data-i18n="metaRelease">Pierwsze wydanie 0.1.0</span></div>
+        </div>
+
+        <div class="app-showcase reveal" aria-label="Podgląd uporządkowanego interfejsu DSOpus">
+          <div class="app-window">
+            <div class="app-topbar"><div class="window-dots"><b></b><b></b><b></b></div><div class="app-title">DSOpus <span style="color:#667187">/</span> <span data-i18n="mockTitle">Edycja obrazu</span></div><div class="app-top-right">● <span data-i18n="mockReady">Gotowy</span></div></div>
+            <div class="app-body">
+              <aside class="app-sidebar">
+                <p class="side-label" data-i18n="mockProcess">TWÓJ PROCES</p>
+                <div class="workflow-item done"><span class="step-number">✓</span><span data-i18n="stepOpen">Otwórz i przytnij</span></div>
+                <div class="workflow-item done"><span class="step-number">✓</span><span data-i18n="stepBackground">Tło</span></div>
+                <div class="workflow-item done"><span class="step-number">✓</span><span data-i18n="stepNoise">Odszumianie</span></div>
+                <div class="workflow-item active"><span class="step-number">4</span><span data-i18n="stepStretch">Rozciąganie</span></div>
+                <div class="workflow-item"><span class="step-number">5</span><span data-i18n="stepColor">Kolor</span></div>
+                <div class="workflow-item"><span class="step-number">6</span><span data-i18n="stepStars">Gwiazdy</span></div>
+                <div class="workflow-item"><span class="step-number">7</span><span data-i18n="stepSave">Zapisz</span></div>
+              </aside>
+              <div class="app-canvas-wrap">
+                <div class="astro-frame">
+                  <svg viewBox="0 0 700 400" preserveAspectRatio="xMidYMid slice" role="img" aria-label="Ilustracja mgławicy w polu gwiazd">
+                    <defs>
+                      <radialGradient id="nebulaA"><stop offset="0" stop-color="#e4a4cf" stop-opacity=".88"/><stop offset=".24" stop-color="#9866ba" stop-opacity=".66"/><stop offset=".57" stop-color="#405e9a" stop-opacity=".28"/><stop offset="1" stop-color="#0a0c19" stop-opacity="0"/></radialGradient>
+                      <radialGradient id="nebulaB"><stop offset="0" stop-color="#f3c5a4" stop-opacity=".58"/><stop offset=".32" stop-color="#a56eb8" stop-opacity=".38"/><stop offset="1" stop-color="#11162a" stop-opacity="0"/></radialGradient>
+                      <radialGradient id="nebulaC"><stop offset="0" stop-color="#7ab6d3" stop-opacity=".42"/><stop offset="1" stop-color="#17203b" stop-opacity="0"/></radialGradient>
+                      <filter id="soft"><feGaussianBlur stdDeviation="17"/></filter>
+                      <filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+                    </defs>
+                    <rect width="700" height="400" fill="#070a15"/>
+                    <g opacity=".8" filter="url(#soft)">
+                      <ellipse cx="348" cy="195" rx="245" ry="130" fill="url(#nebulaA)" transform="rotate(-17 348 195)"/>
+                      <ellipse cx="420" cy="190" rx="205" ry="92" fill="url(#nebulaB)" transform="rotate(24 420 190)"/>
+                      <ellipse cx="250" cy="240" rx="220" ry="105" fill="url(#nebulaC)" transform="rotate(-35 250 240)"/>
+                    </g>
+                    <g fill="none" stroke-linecap="round" opacity=".28">
+                      <path d="M98 252 Q220 104 347 166 T618 129" stroke="#d7b6e4" stroke-width="21" filter="url(#soft)"/>
+                      <path d="M154 294 Q287 150 398 210 T619 186" stroke="#7aa9cd" stroke-width="16" filter="url(#soft)"/>
+                      <path d="M245 87 Q342 180 476 123" stroke="#f2c3cb" stroke-width="8" filter="url(#soft)"/>
+                    </g>
+                    <g fill="#f2edff" filter="url(#glow)">
+                      <circle cx="109" cy="73" r="1.3"/><circle cx="183" cy="125" r="1"/><circle cx="259" cy="42" r="1.2"/><circle cx="323" cy="90" r="1.1"/><circle cx="392" cy="48" r="1.3"/><circle cx="502" cy="75" r="1"/><circle cx="615" cy="53" r="1.2"/><circle cx="660" cy="145" r=".9"/><circle cx="58" cy="190" r=".8"/><circle cx="134" cy="333" r="1.2"/><circle cx="222" cy="284" r=".8"/><circle cx="310" cy="365" r="1.1"/><circle cx="434" cy="320" r="1.2"/><circle cx="558" cy="282" r="1"/><circle cx="641" cy="344" r="1.2"/><circle cx="574" cy="217" r=".8"/><circle cx="43" cy="302" r=".9"/><circle cx="475" cy="163" r="1.4"/><circle cx="278" cy="186" r="1.2"/><circle cx="364" cy="242" r=".9"/>
+                    </g>
+                    <g stroke="#fff" stroke-opacity=".55" stroke-width=".6"><path d="M475 157v12m-6-6h12M323 84v8m-4-4h8M134 327v9m-4.5-4.5h9"/></g>
+                    <circle cx="359" cy="190" r="1.8" fill="#fff" filter="url(#glow)"/>
+                  </svg>
+                  <span class="frame-caption">NGC 7000 · NORTH AMERICA NEBULA</span>
+                </div>
+                <div class="canvas-footer"><span data-i18n="mockZoom">Dopasuj do okna · 67%</span><span>6048 × 4024 px</span></div>
+              </div>
+              <aside class="app-controls">
+                <div class="control-heading"><span data-i18n="mockAdjust">Dopasuj obraz</span><span data-i18n="mockReset">Resetuj</span></div>
+                <div class="mock-control"><div class="mock-control-head"><span data-i18n="mockExposure">Ekspozycja</span><span>+0.35</span></div><div class="slider" style="--pos:59%"></div></div>
+                <div class="mock-control"><div class="mock-control-head"><span data-i18n="mockContrast">Kontrast</span><span>+18</span></div><div class="slider" style="--pos:67%"></div></div>
+                <div class="mock-control"><div class="mock-control-head"><span data-i18n="mockHighlights">Światła</span><span>−12</span></div><div class="slider" style="--pos:42%"></div></div>
+                <div class="mock-control"><div class="mock-control-head"><span data-i18n="mockSaturation">Nasycenie</span><span>+22</span></div><div class="slider" style="--pos:72%"></div></div>
+                <span class="mini-chip" data-i18n="mockMask">Maska · aktywna</span>
+              </aside>
+            </div>
+            <div class="app-bottom"><span data-i18n="mockBottomLeft">Podgląd obrazu · zmiany w czasie rzeczywistym</span><strong>● <span data-i18n="mockSaved">Wszystko gotowe</span></strong></div>
+          </div>
+        </div>
+        <p style="margin:12px 0 0;text-align:center;color:#687489;font-size:9px;letter-spacing:.25px" data-i18n="mockDisclaimer">Poglądowa wizualizacja interfejsu — nie jest zrzutem ekranu aplikacji.</p>
+      </div>
+    </section>
+
+    <section class="comparison-section" id="comparison">
+      <div class="container">
+        <div class="section-heading reveal">
+          <div class="section-kicker" data-i18n="compareKicker">Zobacz efekt obróbki</div>
+          <h2 data-i18n="compareTitle">Ten sam kadr.<br>Nowe spojrzenie.</h2>
+          <p data-i18n="compareLead">Przesuń linię, aby porównać materiał przed obróbką z gotowym obrazem.</p>
+        </div>
+        <div class="comparison-shell reveal">
+          <div class="comparison-frame" id="comparisonFrame">
+            <img src="images/before.jpg" alt="" draggable="false">
+            <img class="comparison-after" src="images/after.jpg" alt="" draggable="false">
+            <span class="comparison-tag before" data-i18n="compareBefore">PRZED</span>
+            <span class="comparison-tag after" data-i18n="compareAfter">PO</span>
+            <span class="comparison-line"></span>
+            <span class="comparison-knob" aria-hidden="true">↔</span>
+            <input class="comparison-range" id="comparisonRange" type="range" min="0" max="100" value="50" aria-label="Before and after comparison">
+          </div>
+          <p class="comparison-hint" data-i18n="compareHint">Przeciągnij suwak w lewo lub w prawo, aby odkryć różnicę.</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="trust-strip">
+      <div class="container trust-items">
+        <div class="trust-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 5.5 12 2l8 3.5v13L12 22l-8-3.5zM12 2v20M4 5.5l8 4 8-4"/></svg><span data-i18n="trustFormats">FITS i popularne formaty</span></div>
+        <div class="trust-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3 4 6v5c0 5 3.4 8.5 8 10 4.6-1.5 8-5 8-10V6z"/><path d="m8.5 12 2.2 2.2 4.8-5"/></svg><span data-i18n="trustBuiltIn">Wbudowane narzędzia</span></div>
+        <div class="trust-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19V5m0 14h16M7 15l4-5 3 2 5-7"/></svg><span data-i18n="trustWorkflow">7 czytelnych etapów</span></div>
+        <div class="trust-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v4m0 12v4M2 12h4m12 0h4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8m0-14.2-2.8 2.8m-8.6 8.6-2.8 2.8"/><circle cx="12" cy="12" r="4"/></svg><span data-i18n="trustDesktop">Natywna aplikacja desktopowa</span></div>
+      </div>
+    </div>
+
+    <section class="section" id="workflow">
+      <div class="container">
+        <div class="section-heading reveal">
+          <div class="section-kicker" data-i18n="workflowKicker">Mniej szukania. Więcej tworzenia.</div>
+          <h2 data-i18n="workflowTitle">Siedem kroków.<br>Jasny kierunek.</h2>
+          <p data-i18n="workflowLead">Zamiast gubić się w dziesiątkach zakładek, przechodzisz przez kolejne etapy obróbki. Każdy ma swoje zadanie i naturalne miejsce w całym procesie.</p>
+        </div>
+        <div class="workflow-grid">
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 7V4h3m10 0h3v3M20 17v3h-3M7 20H4v-3"/><path d="M8 8h8v8H8z"/></svg></span><span class="card-index">01 / 07</span></div><h3 data-i18n="w1Title">Otwórz i przytnij</h3><p data-i18n="w1Text">Załaduj obraz, popraw kadr, obrót i geometrię optyki.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 17c3-8 5-8 8-2s5 5 10-7"/><path d="M3 21h18"/></svg></span><span class="card-index">02 / 07</span></div><h3 data-i18n="w2Title">Wyrównaj tło</h3><p data-i18n="w2Text">Usuń gradienty i nierówne poświaty z tła nieba.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 5c4 0 4 14 8 14s4-14 8-14"/><path d="M4 12h16"/></svg></span><span class="card-index">03 / 07</span></div><h3 data-i18n="w3Title">Oczyść obraz</h3><p data-i18n="w3Text">Ogranicz szum i napraw gorące piksele oraz ślady promieniowania.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 19V5m0 14h16"/><path d="M6 17c3-1 4-9 7-9s3 5 7 0"/></svg></span><span class="card-index">04 / 07</span></div><h3 data-i18n="w4Title">Wydobądź szczegóły</h3><p data-i18n="w4Text">Rozciągnij histogram, pracuj z poziomami i krzywymi.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8"/><path d="M12 4v16M4 12h16M6.4 6.4l11.2 11.2m0-11.2L6.4 17.6"/></svg></span><span class="card-index">05 / 07</span></div><h3 data-i18n="w5Title">Dopracuj kolory</h3><p data-i18n="w5Text">Dostosuj barwy, kontrast i nasycenie — także osobno dla zakresów kolorów.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 2v5m0 10v5M2 12h5m10 0h5"/><circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/></svg></span><span class="card-index">06 / 07</span></div><h3 data-i18n="w6Title">Dopracuj gwiazdy</h3><p data-i18n="w6Text">Skoryguj obwódki, halo i wygląd gwiazd.</p></article>
+          <article class="workflow-card reveal"><div class="card-top"><span class="card-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v3h16v-3"/></svg></span><span class="card-index">07 / 07</span></div><h3 data-i18n="w7Title">Zapisz rezultat</h3><p data-i18n="w7Text">Dodaj znak wodny i wyeksportuj gotowy obraz.</p></article>
+        </div>
+        <div class="workflow-note reveal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m5 12 4 4L19 6"/></svg><span data-i18n="workflowNote">Wbudowane narzędzia są dostępne od razu. GraXpert pozostaje opcjonalnym dodatkiem.</span></div>
+      </div>
+    </section>
+
+    <section class="feature-section" id="features">
+      <div class="container feature-layout">
+        <div class="feature-copy reveal">
+          <div class="section-kicker" data-i18n="featureKicker">Precyzja, kiedy jej potrzebujesz</div>
+          <h2 data-i18n="featureTitle">Prosto na początku.<br>Dokładnie do końca.</h2>
+          <p data-i18n="featureLead">Przejrzysty proces nie oznacza ograniczonych możliwości. Gdy zechcesz wejść głębiej, DSOpus daje Ci narzędzia do precyzyjnej pracy nad każdym fragmentem obrazu.</p>
+          <div class="feature-list">
+            <div class="feature-list-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 12 4 4L19 6"/></svg><span data-i18n="f1">Maski oparte na luminancji, jasności, kolorze, pędzlu i gradientach.</span></div>
+            <div class="feature-list-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 12 4 4L19 6"/></svg><span data-i18n="f2">Poziomy, krzywe i mikser HSL z ośmioma zakresami barw.</span></div>
+            <div class="feature-list-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 12 4 4L19 6"/></svg><span data-i18n="f3">Podgląd przed i po oraz inspektor gwiazd.</span></div>
+            <div class="feature-list-item"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m5 12 4 4L19 6"/></svg><span data-i18n="f4">Praca na podglądzie bez rezygnowania z pełnej rozdzielczości eksportu.</span></div>
+          </div>
+        </div>
+        <div class="feature-visual reveal" aria-label="Stylizowany podgląd narzędzia masek">
+          <div class="feature-visual-head"><span data-i18n="maskTitle">Edytor masek</span><span data-i18n="maskStatus">Maska luminancji · aktywna</span></div>
+          <div class="mask-demo">
+            <div class="mask-preview"><div class="mask-overlay"></div></div>
+            <div class="mask-controls">
+              <div class="mask-control"><label data-i18n="maskRange">Zakres</label><div class="slider" style="--pos:58%"></div></div>
+              <div class="mask-control"><label data-i18n="maskSmooth">Wygładzenie</label><div class="slider" style="--pos:32%"></div></div>
+              <div class="mask-control"><label data-i18n="maskFeather">Wtapianie</label><div class="slider" style="--pos:72%"></div></div>
+            </div>
+          </div>
+          <div class="mask-legend"><span><i></i><b data-i18n="maskBright">Jasność</b></span><span><i style="background:#78bbd1"></i><b data-i18n="maskColor">Kolor</b></span><span><i style="background:#9cd6b2"></i><b data-i18n="maskBrush">Pędzel</b></span></div>
+        </div>
+      </div>
+    </section>
+
+    <div class="format-band">
+      <div class="container format-inner reveal">
+        <div><h3 data-i18n="formatsTitle">Twoje pliki. Twój sposób pracy.</h3><p data-i18n="formatsText">Otwieraj popularne formaty i eksportuj gotowy obraz w wysokiej jakości.</p></div>
+        <div class="format-pills"><span>FITS</span><span>TIFF</span><span>PNG</span><span>JPEG</span></div>
+      </div>
+    </div>
+
+
+
+
+    <section class="simplicity" id="about">
+      <div class="container">
+        <div class="section-heading reveal">
+          <div class="section-kicker" data-i18n="aboutKicker">Skup się na obrazie</div>
+          <h2 data-i18n="aboutTitle">Narzędzia, które nie przeszkadzają tworzyć.</h2>
+          <p data-i18n="aboutLead">DSOpus łączy porządek w interfejsie z kontrolą, której oczekujesz podczas obróbki astronomicznych danych.</p>
+        </div>
+        <div class="simplicity-grid">
+          <article class="simplicity-card reveal"><h3 data-i18n="about1Title">Jeden etap naraz</h3><p data-i18n="about1Text">Siedem wyraźnych kroków porządkuje pracę. Wiesz, gdzie jesteś i co możesz zrobić dalej.</p></article>
+          <article class="simplicity-card reveal"><h3 data-i18n="about2Title">Bez zbędnych zależności</h3><p data-i18n="about2Text">Wyrównywanie tła i redukcja szumu mają wbudowane odpowiedniki. GraXpert jest opcjonalny.</p></article>
+          <article class="simplicity-card reveal"><h3 data-i18n="about3Title">Stworzony dla astrofotografii</h3><p data-i18n="about3Text">FITS, gwiazdy, gradienty, maski i subtelne struktury mgławic są w centrum projektu.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="downloads-section" id="downloads">
+      <div class="container">
+        <div class="downloads-card reveal">
+          <div class="downloads-orbit" aria-hidden="true"></div>
+          <div class="downloads-copy">
+            <div class="section-kicker" data-i18n="downloadsKicker">POBIERZ DSOPUS</div>
+            <div class="mac-priority"><span class="apple-mark" aria-hidden="true">●</span><span data-i18n="macPriority">PRZEDE WSZYSTKIM DLA macOS</span></div>
+            <h2 data-i18n="downloadsTitle">Twoje obserwacje.<br><span class="gradient-text">Nowe możliwości.</span></h2>
+            <p data-i18n="downloadsLead">DSOpus powstaje przede wszystkim z myślą o użytkownikach Maca. Wybierz wersję dla swojego komputera i rozpocznij obróbkę astrofotografii.</p>
+            <div class="download-grid">
+              <article class="download-tile mac-tile">
+                <span class="beta-badge" data-i18n="betaStatus">BETA</span>
+                <span class="tile-badge" data-i18n="macBadge">Polecane</span>
+                <div class="os-mark" aria-label="Apple macOS"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17.05 12.54c.02 2.2 1.93 2.93 1.95 2.94-.02.05-.3 1.03-.99 2.04-.6.88-1.22 1.75-2.2 1.77-.96.02-1.27-.57-2.37-.57-1.1 0-1.45.55-2.35.59-.94.04-1.66-.95-2.27-1.82-1.25-1.8-2.2-5.08-.92-7.3.64-1.1 1.78-1.8 3.02-1.82.94-.02 1.83.63 2.4.63.57 0 1.64-.78 2.77-.67.47.02 1.8.19 2.65 1.43-.07.04-1.58.92-1.69 2.78ZM15.23 6.99c.5-.6.84-1.44.75-2.27-.72.03-1.6.48-2.12 1.08-.47.54-.88 1.39-.77 2.2.81.06 1.64-.41 2.14-1.01Z"/></svg></div>
+                <h3>macOS</h3><p data-i18n="macTileText">Apple Silicon (M1–M5) lub Intel</p>
+                <div class="mac-download-options">
+                  <a class="tile-button" href="https://github.com/Proksima-Centauri/DSOpus/releases/download/v.0.1.0beta/dsopus-macos-aarch64.tar.gz" download data-i18n="downloadMacArm">Apple Silicon ↓</a>
+                  <a class="tile-button" href="https://github.com/Proksima-Centauri/DSOpus/releases/download/v.0.1.0beta/dsopus-macos-x86_64.tar.gz" download data-i18n="downloadMacIntel">Intel ↓</a>
+                </div>
+              </article>
+              <article class="download-tile">
+                <span class="beta-badge" data-i18n="betaStatus">BETA</span>
+                <div class="os-mark" aria-label="Microsoft Windows"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 4.2 10.7 3v8H2V4.2Zm10.1-1.4L22 1.4V11H12.1V2.8ZM2 12.3h8.7v8L2 19.1v-6.8Zm10.1 0H22v9.6l-9.9-1.4v-8.2Z"/></svg></div>
+                <h3>Windows</h3><p data-i18n="windowsTileText">Windows 10 i nowsze</p>
+                <span class="tile-status" data-i18n="windowsComingSoon">Wersja Windows będzie dostępna wkrótce.</span>
+              </article>
+              <article class="download-tile">
+                <span class="beta-badge" data-i18n="betaStatus">BETA</span>
+                <div class="os-mark linux-mark" aria-label="Linux — Tux"><svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#171b25" stroke="#d7deeb" stroke-width="1.4" d="M32 5c-10 0-14 9-14 19 0 6 2 10 1 14-1 5-9 9-11 15-1 3 2 5 6 4l10-6c5 3 15 3 20 0l10 6c4 1 7-1 6-4-2-6-10-10-11-15-1-4 1-8 1-14C50 14 42 5 32 5Z"/><ellipse cx="32" cy="40" rx="13" ry="16" fill="#f4f6fb"/><path fill="#f4b52d" d="M23 27q9-8 18 0l-9 6Z"/><ellipse cx="25" cy="23" rx="2.2" ry="3" fill="#fff"/><ellipse cx="39" cy="23" rx="2.2" ry="3" fill="#fff"/><circle cx="25.5" cy="23.5" r="1.1" fill="#151923"/><circle cx="38.5" cy="23.5" r="1.1" fill="#151923"/><path fill="#e8a51d" d="M20 53q-8 0-10 5 7 3 15-1Zm24 0q8 0 10 5-7 3-15-1Z"/></svg></div>
+                <h3>Linux</h3><p data-i18n="linuxTileText">Archiwum dla Linux x86_64</p>
+                <a class="tile-button" href="https://github.com/Proksima-Centauri/DSOpus/releases/download/v.0.1.0beta/dsopus-linux-x86_64.tar.gz" download data-i18n="downloadLinux">Pobierz Linux ↓</a>
+              </article>
+              <article class="download-tile source-tile">
+                <span class="beta-badge" data-i18n="betaStatus">BETA</span>
+                <div class="os-mark rust-mark" aria-label="Rust"><svg viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2a06b" stroke-width="3.2" stroke-linecap="round"><path d="M32 5v5m0 44v5M5 32h5m44 0h5M13 13l4 4m30 30 4 4M51 13l-4 4M17 47l-4 4"/><circle cx="32" cy="32" r="24" stroke-width="5"/></g><circle cx="32" cy="32" r="15.5" fill="#f2a06b"/><path fill="#171923" d="M25 42V22h10a7 7 0 0 1 2.6 13.5L43 42h-6l-4.4-6.1H30V42Zm5-10h4.2a2.5 2.5 0 1 0 0-5H30Z"/></svg></div>
+                <h3 data-i18n="sourceTileTitle">Kod źródłowy</h3><p data-i18n="sourceTileText">Pobierz kod źródłowy wydania 0.1.0 Beta.</p>
+                <a class="tile-button" href="https://github.com/Proksima-Centauri/DSOpus/releases/tag/v.0.1.0beta" target="_blank" rel="noreferrer"><span data-i18n="sourceButton">Pobierz kod źródłowy</span><span aria-hidden="true">↗</span></a>
+              </article>
+            </div>
+            <div class="cta-note" data-i18n="downloadsNote">DSOpus 0.1.0 Beta · macOS i Linux x86_64. Wersja Windows pojawi się wkrótce.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand"><img src="https://raw.githubusercontent.com/Proksima-Centauri/DSOpus/main/data/icon.png" alt="" onerror="this.style.display='none'">DSOpus <span style="color:#647087;font-weight:400">· <span data-i18n="footerBy">Projekt na GitHub</span></span></div>
+      <div class="footer-copy">© <span id="year"></span> Proksima-Centauri</div>
+      <div class="footer-links"><a href="https://github.com/Proksima-Centauri/DSOpus" target="_blank" rel="noreferrer">GitHub ↗</a><a href="https://github.com/Proksima-Centauri/DSOpus/releases" target="_blank" rel="noreferrer" data-i18n="footerReleases">Wydania</a><a href="https://github.com/Proksima-Centauri/DSOpus/issues" target="_blank" rel="noreferrer" data-i18n="footerIssues">Zgłoś problem</a></div>
+    </div>
+  </footer>
+
+  <script>
+    const translations = {
+      pl: {
+        navWorkflow:"Workflow",navFeatures:"Możliwości",navAbout:"Dlaczego DSOpus",navDownloads:"Pobierz",navRelease:"Wydania ↗",
+        compareKicker:"Zobacz efekt obróbki",compareTitle:"Ten sam kadr.<br>Nowe spojrzenie.",compareLead:"Przesuń linię, aby porównać materiał przed obróbką z gotowym obrazem.",compareBefore:"PRZED",compareAfter:"PO",compareHint:"Przeciągnij suwak w lewo lub w prawo, aby odkryć różnicę.",
+        eyebrow:"ASTROFOTOGRAFIA, W DOBRYM PORZĄDKU",heroLine1:"Twoje zdjęcia",heroLine2:"zasługują na własny blask.",heroLead:"Od pierwszego otwarcia pliku FITS do gotowego obrazu. DSOpus porządkuje obróbkę astrofotografii w prosty, siedmioetapowy proces.",heroPrimary:"Zobacz najnowsze wydanie",heroSecondary:"Poznaj workflow",metaDesktop:"Aplikacja desktopowa",metaRust:"Rust · GTK4",metaRelease:"Pierwsze wydanie 0.1.0",
+        mockTitle:"Edycja obrazu",mockReady:"Gotowy",mockProcess:"TWÓJ PROCES",stepOpen:"Otwórz i przytnij",stepBackground:"Tło",stepNoise:"Odszumianie",stepStretch:"Rozciąganie",stepColor:"Kolor",stepStars:"Gwiazdy",stepSave:"Zapisz",mockZoom:"Dopasuj do okna · 67%",mockAdjust:"Dopasuj obraz",mockReset:"Resetuj",mockExposure:"Ekspozycja",mockContrast:"Kontrast",mockHighlights:"Światła",mockSaturation:"Nasycenie",mockMask:"Maska · aktywna",mockBottomLeft:"Podgląd obrazu · zmiany w czasie rzeczywistym",mockSaved:"Wszystko gotowe",
+        trustFormats:"FITS i popularne formaty",trustBuiltIn:"Wbudowane narzędzia",trustWorkflow:"7 czytelnych etapów",trustDesktop:"Natywna aplikacja desktopowa",
+        workflowKicker:"Mniej szukania. Więcej tworzenia.",workflowTitle:"Siedem kroków.<br>Jasny kierunek.",workflowLead:"Zamiast gubić się w dziesiątkach zakładek, przechodzisz przez kolejne etapy obróbki. Każdy ma swoje zadanie i naturalne miejsce w całym procesie.",w1Title:"Otwórz i przytnij",w1Text:"Załaduj obraz, popraw kadr, obrót i geometrię optyki.",w2Title:"Wyrównaj tło",w2Text:"Usuń gradienty i nierówne poświaty z tła nieba.",w3Title:"Oczyść obraz",w3Text:"Ogranicz szum i napraw gorące piksele oraz ślady promieniowania.",w4Title:"Wydobądź szczegóły",w4Text:"Rozciągnij histogram, pracuj z poziomami i krzywymi.",w5Title:"Dopracuj kolory",w5Text:"Dostosuj barwy, kontrast i nasycenie — także osobno dla zakresów kolorów.",w6Title:"Dopracuj gwiazdy",w6Text:"Skoryguj obwódki, halo i wygląd gwiazd.",w7Title:"Zapisz rezultat",w7Text:"Dodaj znak wodny i wyeksportuj gotowy obraz.",workflowNote:"Wbudowane narzędzia są dostępne od razu. GraXpert pozostaje opcjonalnym dodatkiem.",
+        featureKicker:"Precyzja, kiedy jej potrzebujesz",featureTitle:"Prosto na początku.<br>Dokładnie do końca.",featureLead:"Przejrzysty proces nie oznacza ograniczonych możliwości. Gdy zechcesz wejść głębiej, DSOpus daje Ci narzędzia do precyzyjnej pracy nad każdym fragmentem obrazu.",f1:"Maski oparte na luminancji, jasności, kolorze, pędzlu i gradientach.",f2:"Poziomy, krzywe i mikser HSL z ośmioma zakresami barw.",f3:"Podgląd przed i po oraz inspektor gwiazd.",f4:"Praca na podglądzie bez rezygnowania z pełnej rozdzielczości eksportu.",maskTitle:"Edytor masek",maskStatus:"Maska luminancji · aktywna",maskRange:"Zakres",maskSmooth:"Wygładzenie",maskFeather:"Wtapianie",maskBright:"Jasność",maskColor:"Kolor",maskBrush:"Pędzel",
+        formatsTitle:"Twoje pliki. Twój sposób pracy.",formatsText:"Otwieraj popularne formaty i eksportuj gotowy obraz w wysokiej jakości.",aboutKicker:"Skup się na obrazie",aboutTitle:"Narzędzia, które nie przeszkadzają tworzyć.",aboutLead:"DSOpus łączy porządek w interfejsie z kontrolą, której oczekujesz podczas obróbki astronomicznych danych.",about1Title:"Jeden etap naraz",about1Text:"Siedem wyraźnych kroków porządkuje pracę. Wiesz, gdzie jesteś i co możesz zrobić dalej.",about2Title:"Bez zbędnych zależności",about2Text:"Wyrównywanie tła i redukcja szumu mają wbudowane odpowiedniki. GraXpert jest opcjonalny.",about3Title:"Stworzony dla astrofotografii",about3Text:"FITS, gwiazdy, gradienty, maski i subtelne struktury mgławic są w centrum projektu.",
+        downloadsKicker:"POBIERZ DSOPUS",macPriority:"PRZEDE WSZYSTKIM DLA macOS",downloadsTitle:"Twoje obserwacje.<br><span class='gradient-text'>Nowe możliwości.</span>",downloadsLead:"DSOpus powstaje przede wszystkim z myślą o użytkownikach Maca. Wybierz wersję dla swojego komputera i rozpocznij obróbkę astrofotografii.",downloadMac:"Pobierz na Maca",macRecommended:"Główna platforma · macOS",otherPlatforms:"Inne platformy",otherDownloads:"Pozostałe wersje",macBadge:"Polecane",macTileText:"Apple Silicon (M1–M5) lub Intel",downloadMacArm:"Apple Silicon ↓",downloadMacIntel:"Intel ↓",windowsTileText:"Windows 10 i nowsze",windowsComingSoon:"Wersja Windows będzie dostępna wkrótce.",linuxTileText:"Archiwum dla Linux x86_64",downloadWindows:"Pobierz",downloadLinux:"Pobierz Linux ↓",sourceTileTitle:"Kod źródłowy",sourceTileText:"Pobierz kod źródłowy wydania 0.1.0 Beta.",sourceButton:"Pobierz kod źródłowy",betaStatus:"BETA",downloadsNote:"DSOpus 0.1.0 Beta · macOS i Linux x86_64. Wersja Windows pojawi się wkrótce.",footerBy:"Projekt na GitHub",mockDisclaimer:"Poglądowa wizualizacja interfejsu — nie jest zrzutem ekranu aplikacji.",footerReleases:"Wydania",footerIssues:"Zgłoś problem"
+      },
+      en: {
+        navWorkflow:"Workflow",navFeatures:"Features",navAbout:"Why DSOpus",navDownloads:"Download",navRelease:"Releases ↗",
+        compareKicker:"See the processing result",compareTitle:"The same frame.<br>A new perspective.",compareLead:"Move the divider to compare the original data with the finished image.",compareBefore:"BEFORE",compareAfter:"AFTER",compareHint:"Drag the slider left or right to reveal the difference.",
+        eyebrow:"ASTROPHOTOGRAPHY, IN GOOD ORDER",heroLine1:"Your images",heroLine2:"deserve their own light.",heroLead:"From opening your first FITS file to the finished image. DSOpus turns astrophotography editing into a clear, seven-step workflow.",heroPrimary:"Explore the latest release",heroSecondary:"Explore the workflow",metaDesktop:"Desktop application",metaRust:"Rust · GTK4",metaRelease:"First release 0.1.0",
+        mockTitle:"Image editing",mockReady:"Ready",mockProcess:"YOUR WORKFLOW",stepOpen:"Open & Crop",stepBackground:"Background",stepNoise:"Denoise",stepStretch:"Stretch",stepColor:"Colour",stepStars:"Stars",stepSave:"Save",mockZoom:"Fit to window · 67%",mockAdjust:"Adjust image",mockReset:"Reset",mockExposure:"Exposure",mockContrast:"Contrast",mockHighlights:"Highlights",mockSaturation:"Saturation",mockMask:"Mask · active",mockBottomLeft:"Image preview · live adjustments",mockSaved:"All set",
+        trustFormats:"FITS and common formats",trustBuiltIn:"Built-in tools",trustWorkflow:"7 clear stages",trustDesktop:"Native desktop application",
+        workflowKicker:"Less searching. More creating.",workflowTitle:"Seven steps.<br>A clear direction.",workflowLead:"Instead of getting lost in dozens of tabs, move through the stages of image processing. Each step has a clear purpose and a natural place in the workflow.",w1Title:"Open & Crop",w1Text:"Load your image, adjust the framing, rotation and optical geometry.",w2Title:"Correct the background",w2Text:"Remove gradients and uneven glow from the night sky.",w3Title:"Clean the image",w3Text:"Reduce noise and repair hot pixels and radiation trails.",w4Title:"Reveal the detail",w4Text:"Stretch the histogram and work with Levels and Curves.",w5Title:"Refine the colour",w5Text:"Adjust colour, contrast and saturation — including individual colour ranges.",w6Title:"Refine the stars",w6Text:"Correct colour fringes, halos and star appearance.",w7Title:"Save the result",w7Text:"Add a watermark and export your finished image.",workflowNote:"Built-in tools are ready to use. GraXpert remains an optional extra.",
+        featureKicker:"Precision when you need it",featureTitle:"Simple to begin.<br>Precise all the way.",featureLead:"A clear workflow does not mean limited capabilities. When you want more control, DSOpus gives you tools to work precisely on every part of your image.",f1:"Masks based on luminance, brightness, colour, brush strokes and gradients.",f2:"Levels, Curves and an HSL mixer with eight colour ranges.",f3:"Before-and-after preview and a Star Inspector.",f4:"Work with a fast preview while retaining full resolution for export.",maskTitle:"Mask editor",maskStatus:"Luminance mask · active",maskRange:"Range",maskSmooth:"Smoothness",maskFeather:"Feather",maskBright:"Brightness",maskColor:"Colour",maskBrush:"Brush",
+        formatsTitle:"Your files. Your workflow.",formatsText:"Open common formats and export your finished image in high quality.",aboutKicker:"Stay focused on the image",aboutTitle:"Tools that stay out of your way.",aboutLead:"DSOpus combines a clear interface with the control you expect when developing astronomical data.",about1Title:"One stage at a time",about1Text:"Seven distinct steps keep the work organised. You always know where you are and what comes next.",about2Title:"No unnecessary dependencies",about2Text:"Background extraction and noise reduction have built-in options. GraXpert is optional.",about3Title:"Made for astrophotography",about3Text:"FITS, stars, gradients, masks and subtle nebula structures are at the heart of the project.",
+        downloadsKicker:"GET DSOPUS",macPriority:"DESIGNED FIRST FOR macOS",downloadsTitle:"Your observations.<br><span class='gradient-text'>New possibilities.</span>",downloadsLead:"DSOpus is being built primarily with Mac users in mind. Choose the version for your computer and start processing your astrophotography.",downloadMac:"Download for Mac",macRecommended:"Primary platform · macOS",otherPlatforms:"Other platforms",otherDownloads:"Other versions",macBadge:"Recommended",macTileText:"Apple Silicon (M1–M5) or Intel",downloadMacArm:"Apple Silicon ↓",downloadMacIntel:"Intel ↓",windowsTileText:"Windows 10 and later",windowsComingSoon:"The Windows build is coming soon.",linuxTileText:"Archive for Linux x86_64",downloadWindows:"Download",downloadLinux:"Download Linux ↓",sourceTileTitle:"Source code",sourceTileText:"Download the source code for release 0.1.0 Beta.",sourceButton:"Download source code",betaStatus:"BETA",downloadsNote:"DSOpus 0.1.0 Beta · macOS and Linux x86_64. The Windows build is coming soon.",footerBy:"Project on GitHub",mockDisclaimer:"Illustrative interface concept — not a screenshot of the desktop application.",footerReleases:"Releases",footerIssues:"Report an issue"
+      }
+    };
+
+    function setLanguage(lang) {
+      const dict = translations[lang] || translations.pl;
+      document.documentElement.lang = lang;
+      document.querySelectorAll('[data-i18n]').forEach(el => {
+        const value = dict[el.dataset.i18n];
+        if (value !== undefined) el.innerHTML = value;
+      });
+      document.querySelectorAll('[data-lang]').forEach(btn => btn.setAttribute('aria-pressed', String(btn.dataset.lang === lang)));
+      document.querySelector('meta[name="description"]').content = lang === 'pl'
+        ? 'DSOpus — prosty, uporządkowany workflow do obróbki astrofotografii. Od surowego FITS do gotowego obrazu.'
+        : 'DSOpus — a clear, guided workflow for astrophotography image processing. From raw FITS to a finished image.';
+      try { localStorage.setItem('dsopus-language', lang); } catch (_) {}
+    }
+    document.querySelectorAll('[data-lang]').forEach(btn => btn.addEventListener('click', () => setLanguage(btn.dataset.lang)));
+    let preferred = 'pl';
+    try { preferred = localStorage.getItem('dsopus-language') || 'pl'; } catch (_) {}
+    setLanguage(preferred);
+
+    const menuToggle = document.getElementById('menuToggle');
+    const navLinks = document.getElementById('navLinks');
+    menuToggle.addEventListener('click', () => {
+      const open = navLinks.classList.toggle('open');
+      menuToggle.setAttribute('aria-expanded', String(open));
+      menuToggle.setAttribute('aria-label', open ? 'Zamknij menu' : 'Otwórz menu');
+    });
+    navLinks.querySelectorAll('a').forEach(link => link.addEventListener('click', () => {
+      navLinks.classList.remove('open'); menuToggle.setAttribute('aria-expanded', 'false');
+    }));
+    document.getElementById('year').textContent = new Date().getFullYear();
+    document.querySelectorAll('.downloads-section a[aria-disabled="true"]').forEach(link => link.addEventListener('click', event => event.preventDefault()));
+
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) { entry.target.classList.add('visible'); observer.unobserve(entry.target); }
+      });
+    }, { threshold: .12 });
+    document.querySelectorAll('.reveal:not(.visible)').forEach(el => observer.observe(el));
+
+
+    const comparisonFrame = document.getElementById('comparisonFrame');
+    const comparisonRange = document.getElementById('comparisonRange');
+    if (comparisonFrame && comparisonRange) {
+      const updateComparison = () => comparisonFrame.style.setProperty('--split', `${comparisonRange.value}%`);
+      comparisonRange.addEventListener('input', updateComparison);
+      updateComparison();
+    }
+
+    // Lightweight decorative star field; no images, libraries or tracking scripts required.
+    const canvas = document.getElementById('starfield');
+    const ctx = canvas.getContext('2d');
+    let stars = [];
+    function drawStars() {
+      const rect = canvas.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const count = Math.floor(rect.width * rect.height / 6500);
+      stars = Array.from({length: count}, () => ({x: Math.random()*rect.width, y: Math.random()*rect.height, r: Math.random()*1.05+.2, a: Math.random()*.55+.12}));
+      ctx.clearRect(0,0,rect.width,rect.height);
+      stars.forEach(s => { ctx.beginPath(); ctx.arc(s.x,s.y,s.r,0,Math.PI*2); ctx.fillStyle = `rgba(208,214,255,${s.a})`; ctx.fill(); });
+    }
+    if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      drawStars();
+      let resizeTimer;
+      window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawStars, 140); }, {passive:true});
+    }
+  </script>
+</body>
+</html>
