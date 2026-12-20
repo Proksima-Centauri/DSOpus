@@ -57,7 +57,7 @@ jobs:
         shell: bash
         run: |
           version="$(curl -fsSL https://api.github.com/repos/macports/macports-base/releases/latest | jq -r .tag_name)"
-          installer="${version}-15-Sequoia.pkg"
+          installer="MacPorts-${version#v}-15-Sequoia.pkg"
           curl -fL "https://github.com/macports/macports-base/releases/download/${version}/${installer}" -o /tmp/macports.pkg
           sudo installer -pkg /tmp/macports.pkg -target /
           echo '/opt/local/bin' >> "$GITHUB_PATH"
