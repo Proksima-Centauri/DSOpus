@@ -1,0 +1,64 @@
+label.ai-mark { border: 1.5px solid currentColor; border-radius: 999px; min-width: 15px; min-height: 15px; font: bold 11px serif; }
+.document-status { min-height: 23px; padding: 3px 9px; border: 1px solid alpha(currentColor, 0.16); border-radius: 999px; }
+.document-status .status-dot { font-size: 8pt; }
+.document-status .status-text { font-size: 9pt; }
+.document-status.status-saved .status-dot { color: #43b978; }
+.document-status.status-unsaved .status-dot { color: #d7a924; }
+.document-status.status-saving .status-dot { color: #8d81f2; }
+.document-status.status-error .status-dot, .document-status.status-error .status-text { color: #e05260; }
+window.accent-violet .workflow-steps > .workflow-step:checked {
+  color: #fff; background: linear-gradient(125deg, #a9a0ff, #7d8cff);
+  border-color: alpha(#d3ceff, 0.65); box-shadow: 0 0 13px alpha(#8e82ff, 0.28);
+}
+window.accent-mint .workflow-steps > .workflow-step:checked {
+  color: #09140f; background: linear-gradient(125deg, #9bd6b2, #58c9ad);
+  border-color: alpha(#c8f2d9, 0.68); box-shadow: 0 0 13px alpha(#63d1ae, 0.25);
+}
+window.accent-ocean .workflow-steps > .workflow-step:checked {
+  color: #07131b; background: linear-gradient(125deg, #69c8f4, #6687f3);
+  border-color: alpha(#c4eaff, 0.7); box-shadow: 0 0 13px alpha(#6687f3, 0.28);
+}
+window.accent-aurora .workflow-steps > .workflow-step:checked {
+  color: #1b101d; background: linear-gradient(125deg, #d991f3, #73d5c2);
+  border-color: alpha(#f2ccff, 0.7); box-shadow: 0 0 13px alpha(#be85ef, 0.27);
+}
+window.accent-violet .workflow-steps > .workflow-step:hover:not(:checked):not(:disabled) { border-color: alpha(#a9a0ff, 0.36); }
+window.accent-mint .workflow-steps > .workflow-step:hover:not(:checked):not(:disabled) { border-color: alpha(#9bd6b2, 0.36); }
+window.accent-ocean .workflow-steps > .workflow-step:hover:not(:checked):not(:disabled) { border-color: alpha(#69c8f4, 0.36); }
+window.accent-aurora .workflow-steps > .workflow-step:hover:not(:checked):not(:disabled) { border-color: alpha(#d991f3, 0.36); }
+.accent-preview { font-size: 15pt; }
+.accent-preview.accent-violet { color: #a9a0ff; }
+.accent-preview.accent-mint { color: #78d2ad; }
+.accent-preview.accent-ocean { color: #69c8f4; }
+.accent-preview.accent-aurora { color: #d991f3; }
+window.accent-violet button:checked, window.accent-violet .image-toolbar button:checked, window.accent-violet switch:checked { color: #fff; background-color: #4b4388; border-color: #a9a0ff; }
+window.accent-violet button.suggested-action { color: #fff; background: linear-gradient(120deg, #766de0, #637be0); border-color: alpha(#c6c0ff, 0.48); }
+window.accent-violet scale highlight { background: linear-gradient(90deg, #7d8cff, #a9a0ff); }
+window.accent-violet scale slider { border-color: #a9a0ff; box-shadow: 0 0 9px alpha(#8f83ff, 0.35); }
+window.accent-violet checkbutton:checked check, window.accent-violet radiobutton:checked radio { background-color: #8279e8; border-color: #a9a0ff; }
+window.accent-mint button:checked, window.accent-mint .image-toolbar button:checked, window.accent-mint switch:checked { color: #09140f; background-color: #397c67; border-color: #9bd6b2; }
+window.accent-mint button.suggested-action { color: #09140f; background: linear-gradient(120deg, #9bd6b2, #58c9ad); border-color: alpha(#c8f2d9, 0.68); }
+window.accent-mint scale highlight { background: linear-gradient(90deg, #58c9ad, #9bd6b2); }
+window.accent-mint scale slider { border-color: #78d2ad; box-shadow: 0 0 9px alpha(#63d1ae, 0.32); }
+window.accent-mint checkbutton:checked check, window.accent-mint radiobutton:checked radio { background-color: #58a98d; border-color: #9bd6b2; }
+window.accent-ocean button:checked, window.accent-ocean .image-toolbar button:checked, window.accent-ocean switch:checked { color: #07131b; background-color: #356e9b; border-color: #69c8f4; }
+window.accent-ocean button.suggested-action { color: #07131b; background: linear-gradient(120deg, #69c8f4, #6687f3); border-color: alpha(#c4eaff, 0.7); }
+window.accent-ocean scale highlight { background: linear-gradient(90deg, #69c8f4, #6687f3); }
+window.accent-ocean scale slider { border-color: #69c8f4; box-shadow: 0 0 9px alpha(#6687f3, 0.34); }
+window.accent-ocean checkbutton:checked check, window.accent-ocean radiobutton:checked radio { background-color: #477fac; border-color: #69c8f4; }
+window.accent-aurora button:checked, window.accent-aurora .image-toolbar button:checked, window.accent-aurora switch:checked { color: #1b101d; background-color: #825c8a; border-color: #d991f3; }
+window.accent-aurora button.suggested-action { color: #1b101d; background: linear-gradient(120deg, #d991f3, #73d5c2); border-color: alpha(#f2ccff, 0.7); }
+window.accent-aurora scale highlight { background: linear-gradient(90deg, #d991f3, #73d5c2); }
+window.accent-aurora scale slider { border-color: #d991f3; box-shadow: 0 0 9px alpha(#be85ef, 0.35); }
+window.accent-aurora checkbutton:checked check, window.accent-aurora radiobutton:checked radio { background-color: #986e9e; border-color: #d991f3; }
+window.accent-violet popover modelbutton:hover, window.accent-violet popover modelbutton:focus { background-color: alpha(#a9a0ff, 0.15); }
+window.accent-mint popover modelbutton:hover, window.accent-mint popover modelbutton:focus { background-color: alpha(#9bd6b2, 0.15); }
+window.accent-ocean popover modelbutton:hover, window.accent-ocean popover modelbutton:focus { background-color: alpha(#69c8f4, 0.15); }
+window.accent-aurora popover modelbutton:hover, window.accent-aurora popover modelbutton:focus { background-color: alpha(#d991f3, 0.15); }
+scale.gradient trough { min-height: 8px; }
+scale.gradient trough highlight, scale.gradient trough fill { background: none; background-color: transparent; background-image: none; border: none; box-shadow: none; outline: none; min-height: 0; }
+scale.light trough { background-image: linear-gradient(to right, #111, #eee); }
+scale.temp trough { background-image: linear-gradient(to right, #2f6fe0, #bbb, #f2c230); }
+scale.tint trough { background-image: linear-gradient(to right, #2fae4f, #bbb, #d23fb8); }
+scale.sat trough { background-image: linear-gradient(to right, #8a8a8a, #c86478, #d2a03c, #50b478, #3c82d2); }
+scale.vib trough { background-image: linear-gradient(to right, #8a8a8a, #a68ab0, #8aa4c8, #8ab8a0, #c8b080); }

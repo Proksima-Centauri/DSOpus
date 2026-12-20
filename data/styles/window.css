@@ -1,0 +1,66 @@
+window.dsopus-theme, window.dsopus-theme > * { background-color: @opus_bg; color: @opus_text; }
+window.dsopus-theme headerbar {
+  min-height: 46px;
+  padding: 4px 10px;
+  background: linear-gradient(110deg, #121722, #151725 58%, #17182b);
+  border-bottom: 1px solid @opus_border;
+  box-shadow: 0 1px 18px alpha(#665cff, 0.08);
+}
+window.dsopus-theme headerbar windowhandle { background: transparent; }
+window.dsopus-theme paned > separator { background-color: alpha(#b8c2db, 0.08); min-width: 1px; min-height: 1px; }
+window.dsopus-theme scrolledwindow, window.dsopus-theme viewport { background-color: transparent; }
+window.dsopus-theme statuspage { background-color: @opus_bg; color: @opus_text; }
+window.dsopus-theme preferencespage { background-color: transparent; color: @opus_text; }
+window.dsopus-theme preferencesgroup {
+  color: @opus_text;
+  background-color: alpha(#151b27, 0.88);
+  border: 1px solid @opus_border;
+  border-radius: 13px;
+  box-shadow: 0 4px 18px alpha(#000, 0.14);
+}
+window.dsopus-theme preferencesgroup > label.title { color: @opus_muted; font-size: 9pt; font-weight: 600; }
+window.dsopus-theme preferencesrow, window.dsopus-theme actionrow { color: @opus_text; background-color: transparent; }
+window.dsopus-theme preferencesrow:hover, window.dsopus-theme actionrow:hover { background-color: alpha(#aeb8d0, 0.045); }
+window.dsopus-theme preferencesrow subtitle, window.dsopus-theme actionrow subtitle { color: @opus_muted; }
+window.dsopus-theme preferencesrow separator, window.dsopus-theme actionrow separator { background-color: @opus_border; }
+window.dsopus-theme dialog { color: @opus_text; background: linear-gradient(145deg, #151b27, #10141d); border: 1px solid @opus_border; border-radius: 16px; }
+window.dsopus-theme separator { background-color: @opus_border; }
+window.dsopus-theme scrollbar slider { background-color: alpha(#aeb8d0, 0.28); border-radius: 999px; }
+window.dsopus-theme scrollbar slider:hover { background-color: alpha(#c4bdff, 0.48); }
+window.dsopus-theme popover > contents,
+window.dsopus-theme popover contents,
+window.dsopus-theme tooltip > contents,
+window.dsopus-theme tooltip {
+  color: @opus_text;
+  background: linear-gradient(145deg, #19202d, #131923);
+  border: 1px solid alpha(#b5bfd5, 0.17);
+  border-radius: 12px;
+  box-shadow: 0 8px 26px alpha(#000, 0.3);
+}
+window.dsopus-theme popover modelbutton { color: @opus_text; border-radius: 7px; transition: background-color 120ms ease; }
+window.dsopus-theme popover modelbutton:hover,
+window.dsopus-theme popover modelbutton:focus { background-color: alpha(#9d94ff, 0.12); }
+window.dsopus-theme popover separator { background-color: alpha(#aeb8d0, 0.12); }
+window.dsopus-theme progressbar trough { min-height: 7px; background-color: #242a37; border: 1px solid alpha(#aeb8d0, 0.12); border-radius: 999px; }
+window.dsopus-theme progressbar progress { min-height: 7px; background: linear-gradient(90deg, #6683e6, #7d8cff); border-radius: 999px; }
+window.dsopus-theme progressbar text { color: @opus_text; font-size: 9pt; }
+window.dsopus-theme toast { color: @opus_text; background: linear-gradient(120deg, #1a2130, #151a25); border: 1px solid alpha(#aeb8d0, 0.2); border-radius: 12px; box-shadow: 0 8px 24px alpha(#000, 0.28); }
+window.dsopus-theme .document-status {
+  min-height: 23px;
+  padding: 3px 9px;
+  background-color: alpha(#1c2433, 0.9);
+  border: 1px solid alpha(#bbc4da, 0.12);
+  border-radius: 999px;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+window.dsopus-theme .document-status .status-dot { font-size: 8pt; }
+window.dsopus-theme .document-status .status-text { color: @opus_muted; font-size: 9pt; }
+window.dsopus-theme .document-status.status-saved { background-color: alpha(#9bd6b2, 0.07); border-color: alpha(#9bd6b2, 0.18); }
+window.dsopus-theme .document-status.status-saved .status-dot { color: #9bd6b2; }
+window.dsopus-theme .document-status.status-unsaved { background-color: alpha(#eac779, 0.08); border-color: alpha(#eac779, 0.22); }
+window.dsopus-theme .document-status.status-unsaved .status-dot { color: #eac779; }
+window.dsopus-theme .document-status.status-saving { background-color: alpha(#a9a0ff, 0.08); border-color: alpha(#a9a0ff, 0.22); }
+window.dsopus-theme .document-status.status-saving .status-dot { color: #a9a0ff; }
+window.dsopus-theme .document-status.status-error { background-color: alpha(#ff777f, 0.08); border-color: alpha(#ff777f, 0.24); }
+window.dsopus-theme .document-status.status-error .status-dot,
+window.dsopus-theme .document-status.status-error .status-text { color: #ff858b; }

@@ -1,0 +1,20 @@
+window.dsopus-theme .card,
+window.dsopus-theme frame.card,
+window.dsopus-theme preferencesgroup,
+window.dsopus-theme .altair-input {
+  color: @opus_text;
+  background-color: @opus_panel;
+  border: 1px solid @opus_border;
+  border-radius: 14px;
+  box-shadow: 0 4px 20px alpha(#000, 0.16), 0 0 18px alpha(#7065da, 0.035);
+}
+window.dsopus-theme preferencesgroup { padding: 8px; }
+window.dsopus-theme preferencesgroup > label.title { color: @opus_muted; }
+window.dsopus-theme preferencesrow { color: @opus_text; background-color: transparent; }
+window.dsopus-theme list, window.dsopus-theme row { color: @opus_text; background-color: transparent; }
+window.dsopus-theme .altair-user { background-color: alpha(#8f82ff, 0.15); border: 1px solid alpha(#aaa0ff, 0.15); border-radius: 12px; padding: 7px 11px; }
+window.dsopus-theme .altair-tool { background-color: alpha(#b2bdd6, 0.055); border: 1px solid alpha(#b2bdd6, 0.07); border-radius: 9px; padding: 5px 8px; }
+window.dsopus-theme .altair-input { background-color: #0e121b; border-color: alpha(#aaa0ff, 0.18); padding: 6px 8px; box-shadow: none; }
+window.dsopus-theme .altair-input:focus-within { border-color: @opus_accent; box-shadow: 0 0 12px @opus_glow; }
+window.dsopus-theme .altair-input textview, window.dsopus-theme .altair-input textview text { background-color: transparent; color: @opus_text; }
+window.dsopus-theme popover > contents, window.dsopus-theme popover contents { color: @opus_text; background-color: @opus_panel_high; border: 1px solid @opus_border; border-radius: 12px; }

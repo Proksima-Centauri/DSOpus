@@ -1,0 +1,20 @@
+/* DSOpus visual tokens: custom names avoid changing libadwaita's other themes. */
+@define-color opus_bg #090b10;
+@define-color opus_bg_soft #0e1119;
+@define-color opus_panel #121722;
+@define-color opus_panel_high #171d2a;
+@define-color opus_accent #a9a0ff;
+@define-color opus_accent_secondary #7d8cff;
+@define-color opus_text #f3f5fa;
+@define-color opus_muted #9aa4b6;
+@define-color opus_green #9bd6b2;
+@define-color opus_border alpha(#aeb8d0, 0.13);
+@define-color opus_border_hover alpha(#bcb4ff, 0.34);
+@define-color opus_glow alpha(#8e82ff, 0.14);
+
+window.dsopus-theme {
+  color: @opus_text;
+  background-color: @opus_bg;
+  font-family: "Inter", "Noto Sans", "Cantarell", sans-serif;
+  font-size: 10pt;
+}

@@ -1,0 +1,77 @@
+window.dsopus-theme button,
+window.dsopus-theme menubutton > button,
+window.dsopus-theme entry,
+window.dsopus-theme spinbutton,
+window.dsopus-theme dropdown > button,
+window.dsopus-theme combobox > box > button {
+  color: @opus_text;
+  background-color: @opus_panel_high;
+  border: 1px solid @opus_border;
+  border-radius: 10px;
+  box-shadow: inset 0 1px alpha(white, 0.025);
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+window.dsopus-theme button:hover,
+window.dsopus-theme entry:hover,
+window.dsopus-theme spinbutton:hover,
+window.dsopus-theme dropdown > button:hover { border-color: @opus_border_hover; background-color: #202638; }
+window.dsopus-theme button:active,
+window.dsopus-theme button:checked { color: #fff; background-color: #302d50; border-color: alpha(#a9a0ff, 0.48); }
+window.dsopus-theme button.suggested-action { color: #fff; background: linear-gradient(120deg, #766de0, #637be0); border-color: alpha(#c6c0ff, 0.38); box-shadow: 0 2px 14px alpha(#766de0, 0.22); }
+window.dsopus-theme button.suggested-action:hover { background: linear-gradient(120deg, #8980f1, #7189f0); }
+window.dsopus-theme button.flat, window.dsopus-theme button.circular { background-color: transparent; border-color: transparent; box-shadow: none; }
+window.dsopus-theme button.flat:hover, window.dsopus-theme button.circular:hover { background-color: alpha(#aaa1ff, 0.11); border-color: alpha(#aaa1ff, 0.16); }
+window.dsopus-theme button:focus-visible, window.dsopus-theme entry:focus, window.dsopus-theme spinbutton:focus { outline: 2px solid alpha(#a9a0ff, 0.7); outline-offset: 1px; }
+window.dsopus-theme entry, window.dsopus-theme spinbutton { padding: 5px 8px; }
+window.dsopus-theme scale trough { min-height: 5px; background-color: #252b39; border: 1px solid alpha(white, 0.04); border-radius: 99px; }
+window.dsopus-theme scale highlight { background: linear-gradient(90deg, #7d8cff, #aaa0ff); border-radius: 99px; }
+window.dsopus-theme scale slider { min-width: 14px; min-height: 14px; margin: -5px; background: #e6e5ff; border: 2px solid #9a91ff; border-radius: 99px; box-shadow: 0 0 9px alpha(#8f83ff, 0.35); }
+window.dsopus-theme switch:checked { background: linear-gradient(90deg, #7770de, #8292f4); }
+window.dsopus-theme checkbutton check, window.dsopus-theme radiobutton radio { border-color: alpha(#aeb8d0, 0.28); border-radius: 5px; }
+window.dsopus-theme checkbutton:checked check, window.dsopus-theme radiobutton:checked radio { background-color: #8279e8; border-color: #a9a0ff; }
+window.dsopus-theme .linked > button { border-radius: 8px; }
+window.dsopus-theme .linked > button:not(:first-child) { margin-left: 2px; }
+window.dsopus-theme .dim-label { color: @opus_muted; }
+window.dsopus-theme label.heading, window.dsopus-theme label.title-4 { color: @opus_text; font-weight: 600; }
+window.dsopus-theme .image-toolbar {
+  min-height: 40px;
+  padding: 4px 8px;
+  background: linear-gradient(110deg, #121722, #141827 62%, #17182b);
+  border: 1px solid alpha(#aeb8d0, 0.13);
+  border-radius: 13px;
+  box-shadow: 0 3px 16px alpha(#000, 0.18), 0 0 16px alpha(#786bf0, 0.045);
+}
+window.dsopus-theme .image-toolbar button,
+window.dsopus-theme .image-toolbar spinbutton {
+  min-height: 30px;
+  padding: 3px 9px;
+}
+window.dsopus-theme .image-toolbar button:checked {
+  color: #f7f5ff;
+  background: linear-gradient(120deg, alpha(#877bf0, 0.36), alpha(#7185ed, 0.25));
+  border-color: alpha(#aaa0ff, 0.46);
+  box-shadow: inset 0 0 12px alpha(#9387ff, 0.08), 0 0 9px alpha(#8175ed, 0.08);
+}
+window.dsopus-theme .image-toolbar button:hover { border-color: alpha(#bcb4ff, 0.38); }
+window.dsopus-theme scrolledwindow.workflow-sidebar {
+  background: linear-gradient(155deg, #101520, #0d1119 48%, #111322);
+  border-right: 1px solid alpha(#aeb8d0, 0.13);
+  box-shadow: inset -10px 0 24px alpha(#665cff, 0.025);
+}
+window.dsopus-theme .workflow-steps > button {
+  color: @opus_muted;
+  background-color: alpha(#aeb8d0, 0.045);
+  border: 1px solid alpha(#aeb8d0, 0.11);
+  border-radius: 9px;
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
+}
+window.dsopus-theme .workflow-steps > button:hover:not(:checked):not(:disabled) {
+  color: @opus_text;
+  background-color: alpha(#b7bcde, 0.09);
+  border-color: alpha(#bcb4ff, 0.2);
+}
+window.dsopus-theme .workflow-steps > button:disabled,
+window.dsopus-theme .workflow-nav button:disabled { opacity: 0.42; }
+window.dsopus-theme .workflow-nav button { border-radius: 9px; }
+window.dsopus-theme .workflow-nav label.title-4 { color: @opus_text; }
