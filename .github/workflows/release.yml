@@ -85,14 +85,17 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          echo 'PKG_CONFIG=C:\msys64\ucrt64\bin\pkgconf.exe' >> "$GITHUB_ENV"
-          echo 'PKG_CONFIG_PATH=C:\msys64\ucrt64\lib\pkgconfig;C:\msys64\ucrt64\share\pkgconfig' >> "$GITHUB_ENV"
+          echo 'PKG_CONFIG=C:/msys64/ucrt64/bin/pkgconf.exe' >> "$GITHUB_ENV"
+          echo 'PKG_CONFIG_PATH=C:/msys64/ucrt64/lib/pkgconfig;C:/msys64/ucrt64/share/pkgconfig' >> "$GITHUB_ENV"
           echo 'PKG_CONFIG_ALLOW_CROSS=1' >> "$GITHUB_ENV"
 
       - name: Verify Windows GTK packages
         if: runner.os == 'Windows'
-        shell: pwsh
-        run: pkgconf --modversion gtk4 libadwaita-1
+        shell: bash
+        run: |
+          /c/msys64/ucrt64/bin/pkgconf.exe --version
+          /c/msys64/ucrt64/bin/pkgconf.exe --modversion gtk4
+          /c/msys64/ucrt64/bin/pkgconf.exe --modversion libadwaita-1
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
