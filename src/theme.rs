@@ -1,15 +1,21 @@
 //! Central GTK style provider and the DSOpus visual theme.
 use gtk::{gdk, prelude::*};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 const TOKENS: &str = include_str!("../data/styles/tokens.css");
 const WINDOW: &str = include_str!("../data/styles/window.css");
 const CONTROLS: &str = include_str!("../data/styles/controls.css");
 const CARDS: &str = include_str!("../data/styles/cards.css");
 const SPECIAL: &str = include_str!("../data/styles/special.css");
+const ACCENT_CLASSES: [&str; 4] = ["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"];
+
+fn accent_class(index: usize) -> &'static str {
+    ACCENT_CLASSES[index.min(ACCENT_CLASSES.len() - 1)]
+}
 
 thread_local! {
     static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
+    static ACTIVE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
 }
 
 /// Installs the single application provider. Theme changes reload this provider in place.
@@ -31,21 +37,22 @@ pub fn install() {
 }
 
 /// Applies a saved theme index while keeping all app CSS under this module's control.
-pub fn apply(theme: usize, window: &gtk::Window) {
+pub fn apply(theme: usize, accent: usize, window: &gtk::Window) {
     install();
-    let dsopus = theme == 4;
-    if dsopus {
-        window.add_css_class("dsopus-theme");
-    } else {
-        window.remove_css_class("dsopus-theme");
+    ACTIVE.with(|active| active.set((theme, accent.min(ACCENT_CLASSES.len() - 1))));
+    for top_level in gtk::Window::list_toplevels() {
+        if let Ok(top_level) = top_level.downcast::<gtk::Window>() {
+            set_window_classes(&top_level, theme, accent);
+        }
     }
+    set_window_classes(window, theme, accent);
+    let dsopus = theme == 4;
     adw::StyleManager::default().set_color_scheme(match theme {
         1 | 2 | 4 => adw::ColorScheme::ForceDark,
         3 => adw::ColorScheme::ForceLight,
         _ => adw::ColorScheme::Default,
     });
-    let mut css = String::from(SPECIAL);
-    css.push_str(&mixer_css());
+    let mut css = String::new();
     if dsopus {
         css.push_str(TOKENS);
         css.push_str(WINDOW);
@@ -58,11 +65,31 @@ pub fn apply(theme: usize, window: &gtk::Window) {
             _ => "",
         });
     }
+    css.push_str(SPECIAL);
+    css.push_str(&mixer_css());
     PROVIDER.with(|slot| {
         if let Some(provider) = slot.borrow().as_ref() {
             provider.load_from_string(&css);
         }
     });
+}
+
+/// Applies the current theme and accent classes to an app-owned secondary window.
+pub fn style_window(window: &gtk::Window) {
+    let (theme, accent) = ACTIVE.with(Cell::get);
+    set_window_classes(window, theme, accent);
+}
+
+fn set_window_classes(window: &gtk::Window, theme: usize, accent: usize) {
+    if theme == 4 {
+        window.add_css_class("dsopus-theme");
+    } else {
+        window.remove_css_class("dsopus-theme");
+    }
+    for class in ACCENT_CLASSES {
+        window.remove_css_class(class);
+    }
+    window.add_css_class(accent_class(accent));
 }
 
 fn mixer_css() -> String {
@@ -109,5 +136,14 @@ mod tests {
             "CSS parsing errors: {}",
             errors.borrow().join("; ")
         );
+    }
+
+    #[test]
+    fn accent_selection_maps_to_all_four_workflow_palettes() {
+        assert_eq!(accent_class(0), "accent-violet");
+        assert_eq!(accent_class(1), "accent-mint");
+        assert_eq!(accent_class(2), "accent-ocean");
+        assert_eq!(accent_class(3), "accent-aurora");
+        assert_eq!(accent_class(99), "accent-aurora");
     }
 }

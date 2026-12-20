@@ -126,6 +126,7 @@ pub fn open(parent: &adw::ApplicationWindow, title: &str) -> Monitor {
     view.add_top_bar(&adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build());
     view.set_content(Some(&body));
     let window = adw::Window::builder().title(title).transient_for(parent).modal(true).resizable(false).default_width(420).content(&view).build();
+    crate::theme::style_window(window.upcast_ref());
 
     let (m, label) = (monitor.clone(), status.clone());
     cancel.connect_clicked(move |b| {

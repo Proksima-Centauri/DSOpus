@@ -55,6 +55,68 @@ type Hist = [[u32; 256]; 3];
 type Key = (Params, Channel, bool, bool, bool, Dev, u64, mask::Overlay, bool, u64);
 type Views<'a> = [Option<mask::View<'a>>; mask::SLOTS];
 
+/// Only settings that affect the exported image; display-only toggles are left out.
+#[derive(Clone, Copy, PartialEq)]
+struct OutputVersion {
+    document: u64,
+    params: Params,
+    stretch: Stretch,
+    develop: Dev,
+    masks: u64,
+    watermark: u64,
+}
+
+impl OutputVersion {
+    fn new(key: Key, stretch: Stretch, doc: &Doc) -> Self {
+        Self { document: doc.id, params: key.0, stretch, develop: key.5, masks: key.6, watermark: key.9 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SaveState { Hidden, Saved, Unsaved, Saving, Error }
+
+struct DocumentIndicator {
+    root: gtk::Box,
+    text: gtk::Label,
+}
+
+impl DocumentIndicator {
+    fn new() -> Self {
+        let root = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(7)
+            .css_classes(["document-status"])
+            .visible(false)
+            .valign(gtk::Align::Center)
+            .build();
+        let dot = gtk::Label::builder().label("●").css_classes(["status-dot"]).build();
+        let text = gtk::Label::builder().label(tr("Saved")).css_classes(["status-text"]).build();
+        root.append(&dot);
+        root.append(&text);
+        Self { root, text }
+    }
+
+    fn set(&self, state: SaveState) {
+        for class in ["status-saved", "status-unsaved", "status-saving", "status-error"] {
+            self.root.remove_css_class(class);
+        }
+        let (class, label) = match state {
+            SaveState::Hidden => {
+                self.root.set_visible(false);
+                return;
+            }
+            SaveState::Saved => ("status-saved", "Saved"),
+            SaveState::Unsaved => ("status-unsaved", "Unsaved changes"),
+            SaveState::Saving => ("status-saving", "Saving…"),
+            SaveState::Error => ("status-error", "Save failed"),
+        };
+        self.root.add_css_class(class);
+        self.root.set_visible(true);
+        self.text.set_label(tr(label));
+        self.root.set_tooltip_text(Some(tr(label)));
+    }
+}
+
 struct Doc {
     /// Unique per working image; part of the mask cache key.
     id: u64,
@@ -264,21 +326,31 @@ fn quick_save(s: &App) {
 }
 
 fn write_file(s: &App, key: Key, st: Stretch, d: Arc<Doc>, path: PathBuf) {
+    let version = OutputVersion::new(key, st, &d);
     file_busy(s, true);
+    s.save_state.set(SaveState::Saving);
+    s.failed_version.set(None);
+    s.document_status.set(SaveState::Saving);
     toast(s, tr("Saving full resolution…"));
     let (bank, cache) = (s.bank.borrow().clone(), s.cache.clone());
     let wm = s.watermark.borrow().clone();
-    let s = s.clone();
+    let (s, save_path) = (s.clone(), path.clone());
     ui::background(
-        move || {
-            match io::save(export_image(&d, &key, st, &bank, &cache, &wm), &d.meta, &path) {
-                Ok(()) => tr("Saved {}").replace("{}", &path.display().to_string()),
-                Err(e) => tr("Save failed: {}").replace("{}", &e),
-            }
-        },
-        move |msg| {
+        move || io::save(export_image(&d, &key, st, &bank, &cache, &wm), &d.meta, &save_path),
+        move |result| {
             file_busy(&s, false);
-            toast(&s, &msg);
+            match result {
+                Ok(()) => {
+                    s.saved_version.set(Some(version));
+                    s.failed_version.set(None);
+                    toast(&s, &tr("Saved {}").replace("{}", &path.display().to_string()));
+                }
+                Err(error) => {
+                    s.failed_version.set(output_version(&s).or(Some(version)));
+                    toast(&s, &tr("Save failed: {}").replace("{}", &error));
+                }
+            }
+            update_document_status(&s);
         },
     );
 }
@@ -317,6 +389,10 @@ struct State {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     title: adw::WindowTitle,
+    document_status: DocumentIndicator,
+    save_state: Cell<SaveState>,
+    saved_version: Cell<Option<OutputVersion>>,
+    failed_version: Cell<Option<OutputVersion>>,
     spinner: gtk::Spinner,
     stack: gtk::Stack,
     main: gtk::DrawingArea,
@@ -395,6 +471,61 @@ fn current(s: &State) -> Option<(Key, Stretch, Arc<Doc>)> {
     Some(((params(c), s.channel.get(), c.original.is_active(), auto, linked, c.dev.get(), rev, overlay, c.clip.is_active(), wm), st, doc))
 }
 
+fn output_version(s: &State) -> Option<OutputVersion> {
+    let (key, stretch, doc) = current(s)?;
+    Some(OutputVersion::new(key, stretch, &doc))
+}
+
+fn document_save_state(
+    current: Option<OutputVersion>,
+    saved: Option<OutputVersion>,
+    failed: Option<OutputVersion>,
+    saving: bool,
+) -> SaveState {
+    let Some(current) = current else { return SaveState::Hidden };
+    if saving { return SaveState::Saving; }
+    if failed == Some(current) { return SaveState::Error; }
+    if saved == Some(current) { SaveState::Saved } else { SaveState::Unsaved }
+}
+
+fn update_document_status(s: &State) {
+    let state = document_save_state(
+        output_version(s), s.saved_version.get(), s.failed_version.get(),
+        s.save_state.get() == SaveState::Saving,
+    );
+    if state != SaveState::Error { s.failed_version.set(None); }
+    s.save_state.set(state);
+    s.document_status.set(state);
+}
+
+#[cfg(test)]
+mod document_status_tests {
+    use super::*;
+
+    fn version(document: u64) -> OutputVersion {
+        OutputVersion {
+            document,
+            params: Params::default(),
+            stretch: Stretch::default(),
+            develop: Dev::default(),
+            masks: 0,
+            watermark: 0,
+        }
+    }
+
+    #[test]
+    fn status_tracks_saved_dirty_saving_and_failed_versions() {
+        let saved = version(1);
+        let edited = version(2);
+        assert_eq!(document_save_state(None, None, None, false), SaveState::Hidden);
+        assert_eq!(document_save_state(Some(saved), Some(saved), None, false), SaveState::Saved);
+        assert_eq!(document_save_state(Some(edited), Some(saved), None, false), SaveState::Unsaved);
+        assert_eq!(document_save_state(Some(saved), Some(saved), None, true), SaveState::Saving);
+        assert_eq!(document_save_state(Some(saved), Some(saved), Some(saved), false), SaveState::Error);
+        assert_eq!(document_save_state(Some(edited), Some(saved), Some(saved), false), SaveState::Unsaved);
+    }
+}
+
 fn refresh(s: &App) {
     if let Some(c) = s.controls.borrow().as_ref() {
         let p = params(c);
@@ -404,6 +535,7 @@ fn refresh(s: &App) {
         c.sliders[6].row.set_sensitive(c.sliders[5].on.is_active());
     }
     update_crop(s);
+    update_document_status(s);
     let Some((key, st, d)) = current(s) else { return };
     if s.rendering.get() {
         return;
@@ -615,6 +747,8 @@ fn loaded(s: &App, d: Doc, name: &str) {
     s.frame.set([0.0; 4]);
     s.crop_toggle.set_active(false);
     maskui::set_tool(s, maskui::Tool::None);
+    s.saved_version.set(output_version(s));
+    s.failed_version.set(None);
     refresh(s);
 }
 
@@ -794,7 +928,8 @@ fn toolbar(
     clip: &gtk::ToggleButton,
     zoom: &gtk::Adjustment,
 ) -> gtk::ScrolledWindow {
-    let bar = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8).build();
+    let bar = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8)
+        .css_classes(["image-toolbar"]).build();
     let stretching = gtk::Box::builder().css_classes(["linked"]).build();
     stretching.append(stretch);
     stretching.append(linked);
@@ -998,7 +1133,9 @@ fn build(app: &adw::Application) {
         star: Default::default(), pan: Default::default(), split: Cell::new(0.5),
         sent: Default::default(), rendering: Default::default(), controls: Default::default(),
         window: window.clone(), toasts: adw::ToastOverlay::new(),
-        title: adw::WindowTitle::new("DSOpus", ""), spinner: gtk::Spinner::new(),
+        title: adw::WindowTitle::new("DSOpus", ""), document_status: DocumentIndicator::new(),
+        save_state: Cell::new(SaveState::Hidden), saved_version: Cell::new(None), failed_version: Cell::new(None),
+        spinner: gtk::Spinner::new(),
         stack, main, preview, histogram,
         crop_mode: Default::default(), frame: Default::default(),
         crop_toggle: gtk::ToggleButton::builder().label(tr("Crop Tool")).tooltip_text(tr("Show the crop frame")).build(),
@@ -1019,6 +1156,7 @@ fn build(app: &adw::Application) {
 
     // Left: tools.
     let (left, tools) = ui::panel(410);
+    left.add_css_class("workflow-sidebar");
     let pages = steps::wizard(&tools);
     let histogram_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let g = histogram_card.clone();
@@ -1143,7 +1281,11 @@ fn build(app: &adw::Application) {
         .resize_start_child(false).shrink_start_child(false).shrink_end_child(false)
         .build();
 
-    let header = adw::HeaderBar::builder().title_widget(&s.title).build();
+    let title_area = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(14)
+        .halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    title_area.append(&s.title);
+    title_area.append(&s.document_status.root);
+    let header = adw::HeaderBar::builder().title_widget(&title_area).build();
     let toggle = |icon: &str, tip: &str, panel: &gtk::ScrolledWindow| {
         let b = gtk::ToggleButton::builder().icon_name(icon).tooltip_text(tr(tip)).active(true).build();
         b.bind_property("active", panel, "visible").bidirectional().sync_create().build();
@@ -1185,13 +1327,16 @@ fn build(app: &adw::Application) {
             "quick" => quick_save(&st),
             "analyze" => analysis_window::open(&st),
             "settings" => settings::show(&st),
-            _ => adw::AboutWindow::builder()
-                .application_name("DSOpus")
-                .application_icon(APP_ID)
-                .version(env!("CARGO_PKG_VERSION"))
-                .transient_for(&st.window)
-                .build()
-                .present(),
+            _ => {
+                let about = adw::AboutWindow::builder()
+                    .application_name("DSOpus")
+                    .application_icon(APP_ID)
+                    .version(env!("CARGO_PKG_VERSION"))
+                    .transient_for(&st.window)
+                    .build();
+                theme::style_window(about.upcast_ref());
+                about.present();
+            }
         });
         window.add_action(&action);
     }
@@ -1205,7 +1350,8 @@ fn build(app: &adw::Application) {
     crop_gesture(&s);
     keys(&s);
     theme::install();
-    settings::apply_theme(settings::load().theme, &window);
+    let appearance = settings::load();
+    settings::apply_theme(appearance.theme, appearance.accent, &window);
     gtk::Window::set_default_icon_name(APP_ID);
     window.present();
     CURRENT.with(|c| *c.borrow_mut() = Some(s));

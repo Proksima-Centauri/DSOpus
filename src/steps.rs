@@ -12,7 +12,7 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
     let title = gtk::Label::builder().css_classes(["title-4"]).hexpand(true).wrap(true).label(tr(NAMES[0])).build();
     let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(tr("Back")).sensitive(false).build();
     let next = gtk::Button::builder().icon_name("go-next-symbolic").tooltip_text(tr("Next")).build();
-    let dots = gtk::Box::builder().css_classes(["linked"]).homogeneous(true).build();
+    let dots = gtk::Box::builder().css_classes(["linked", "workflow-steps"]).homogeneous(true).build();
     let mut tabs: Vec<gtk::ToggleButton> = Vec::new();
     let mut pages = Vec::new();
     for (i, name) in NAMES.map(tr).into_iter().enumerate() {
@@ -20,6 +20,7 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
         stack.add_named(&page, Some(&i.to_string()));
         pages.push(page);
         let tab = gtk::ToggleButton::builder().label((i + 1).to_string()).tooltip_text(name).active(i == 0).build();
+        tab.add_css_class("workflow-step");
         tab.set_group(tabs.first());
         let (stack, title, back, next) = (stack.clone(), title.clone(), back.clone(), next.clone());
         tab.connect_toggled(move |t| {
@@ -40,7 +41,7 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
             tabs[(now + delta).clamp(0, 6) as usize].set_active(true);
         });
     }
-    let nav = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let nav = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).css_classes(["workflow-nav"]).build();
     nav.append(&back);
     nav.append(&title);
     nav.append(&next);

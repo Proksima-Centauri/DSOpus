@@ -34,6 +34,7 @@ pub fn open(s: &App) {
         .default_height(680)
         .content(&view)
         .build();
+    crate::theme::style_window(window.upcast_ref());
     window.present();
 
     let done = view.clone();
