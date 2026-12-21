@@ -280,6 +280,7 @@ fn polish_text(text: &str) -> Option<&'static str> {
         "New chat" => "Nowa rozmowa",
         "Settings" => "Ustawienia",
         "Analyze Image" => "Analizuj obraz",
+        "Model Manager" => "Modele",
         "Analysing…" => "Analizowanie…",
         "Reading every pixel of the full-resolution image." => "Odczyt każdego piksela obrazu w pełnej rozdzielczości.",
         "Image Analysis" => "Analiza obrazu",

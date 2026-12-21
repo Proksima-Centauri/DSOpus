@@ -515,14 +515,6 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     });
     button(page, "Rotate 90° Left", s, |s| edit(s, |d: &Doc| Ok(develop::rotate90(&d.full, false))));
     button(page, "Rotate 90° Right", s, |s| edit(s, |d: &Doc| Ok(develop::rotate90(&d.full, true))));
-    let g = ui::group(page, "Optics");
-    g.set_description(Some(tr("Lens distortion and elongated stars towards the corners.")));
-    let (dist, _) = ui::slider(&g, "Distortion (− barrel, + pincushion)", (-10.0, 10.0, 0.0), 1, || {});
-    let (corner, _) = ui::slider(&g, "Round corner stars (%)", (0.0, 100.0, 70.0), 0, || {});
-    button(page, "Correct Optics", s, move |s| {
-        let (k, c) = (dist.value() as f32 / 100.0, corner.value() as f32 / 100.0);
-        edit(s, move |d: &Doc| Ok(optics::correct(&d.full, k, c)));
-    });
     button(page, "Revert to Original", s, |s| {
         let path = s.path.borrow().clone();
         edit(s, move |_: &Doc| io::load(&path).map(|(img, _)| img));
@@ -549,6 +541,15 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
         edit(s, move |d: &Doc| Ok(denoise::denoise(&d.full, l, c)));
     });
     hotpixel::build(s, &pages[2]);
+
+    let g = ui::group(&pages[5], "Optics");
+    g.set_description(Some(tr("Lens distortion and elongated stars towards the corners.")));
+    let (dist, _) = ui::slider(&g, "Distortion (− barrel, + pincushion)", (-10.0, 10.0, 0.0), 1, || {});
+    let (corner, _) = ui::slider(&g, "Round corner stars (%)", (0.0, 100.0, 70.0), 0, || {});
+    button(&pages[5], "Correct Optics", s, move |s| {
+        let (k, c) = (dist.value() as f32 / 100.0, corner.value() as f32 / 100.0);
+        edit(s, move |d: &Doc| Ok(optics::correct(&d.full, k, c)));
+    });
 
     let g = ui::group(&pages[5], "Halo reduction");
     g.set_description(Some(tr("Removes the glow around bright stars. Changes the working image.")));

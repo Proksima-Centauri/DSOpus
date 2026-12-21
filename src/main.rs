@@ -14,6 +14,8 @@ mod io;
 mod local;
 mod mask;
 mod maskui;
+mod models;
+mod model_download;
 mod mtf_estimator;
 mod optics;
 mod panel;
@@ -929,7 +931,7 @@ fn toolbar(
     zoom: &gtk::Adjustment,
 ) -> gtk::ScrolledWindow {
     let bar = gtk::Box::builder().spacing(12).margin_top(6).margin_bottom(6).margin_start(8).margin_end(8)
-        .css_classes(["image-toolbar"]).build();
+        .build();
     let stretching = gtk::Box::builder().css_classes(["linked"]).build();
     stretching.append(stretch);
     stretching.append(linked);
@@ -1246,9 +1248,8 @@ fn build(app: &adw::Application) {
     });
     let center = gtk::Box::new(gtk::Orientation::Vertical, 0);
     s.stack.set_vexpand(true);
-    center.append(&toolbar(&s, &stretch, &linked, &original, &clip, &zoom));
-    center.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     center.append(&s.stack);
+    center.append(&toolbar(&s, &stretch, &linked, &original, &clip, &zoom));
 
     // Right: star inspector.
     let (right, inspector) = ui::panel(400);
@@ -1293,8 +1294,10 @@ fn build(app: &adw::Application) {
     };
     header.pack_start(&toggle("sidebar-show-symbolic", "Tools", &left));
     header.pack_start(&gtk::Button::builder().label(tr("Open")).action_name("win.open").build());
+    header.pack_start(&gtk::Button::builder().label(tr("Model Manager")).action_name("win.models").build());
     let menu = gio::Menu::new();
     menu.append(Some(tr("Analyze Image")), Some("win.analyze"));
+    menu.append(Some(tr("Model Manager")), Some("win.models"));
     menu.append(Some(tr("Settings")), Some("win.settings"));
     menu.append(Some(tr("About")), Some("win.about"));
     header.pack_end(&gtk::MenuButton::builder().child(&gtk::Label::new(Some("•••"))).menu_model(&menu).primary(true).build());
@@ -1318,7 +1321,7 @@ fn build(app: &adw::Application) {
     s.toasts.set_child(Some(&view));
     window.set_content(Some(&s.toasts));
 
-    for name in ["open", "save", "quick", "analyze", "settings", "about"] {
+    for name in ["open", "save", "quick", "analyze", "models", "settings", "about"] {
         let action = gio::SimpleAction::new(name, None);
         let st = s.clone();
         action.connect_activate(move |_, _| match name {
@@ -1326,6 +1329,7 @@ fn build(app: &adw::Application) {
             "save" => save(&st),
             "quick" => quick_save(&st),
             "analyze" => analysis_window::open(&st),
+            "models" => models::show(&st),
             "settings" => settings::show(&st),
             _ => {
                 let about = adw::AboutWindow::builder()
