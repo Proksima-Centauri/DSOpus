@@ -258,8 +258,36 @@ fn print_analysis(r: &mut String, a: &Analysis) {
             say!(r, "Sky issues: {:?}", s.issues);
             say!(r, "Sky coverage: tiles {}, sky {:.1} %, signal {:.1} %, below {:.2} % (object-dominated: {})", s.tiles, 100.0 * s.sky_fraction, 100.0 * s.signal_fraction, 100.0 * s.below_fraction, s.object_dominated());
             say!(r, "Sky surface: level {:.6}, gradient (peak-to-peak) {:.6}, tile tolerance {:.6}, estimate offset {:+.6}", s.level, s.gradient, s.tolerance, s.estimate_offset);
+            print_noise_diagnostics(r, b);
         }
     }
+}
+
+/// Stage 4.8a: analytic against empirical noise. Diagnostic only; no decision uses these.
+fn print_noise_diagnostics(r: &mut String, b: &analyzer::Background) {
+    let sci = |v: Option<f64>| v.map_or_else(|| "n/a".to_string(), |x| format!("{x:.3e}"));
+    say!(r, "--- Noise diagnostics (not used by any decision) ---");
+    say!(r, "Plane      sigma lag1   sigma lag2   sigma lag4   sigma lag8    rho1    rho2  lag8/lag1");
+    match b.correlation {
+        None => say!(r, "Correlation: not available (no dark tile is wide enough)"),
+        Some(c) => {
+            for (i, name) in ["R", "G", "B", "L"].iter().enumerate() {
+                let num = |v: Option<f64>| v.map_or_else(|| "n/a".to_string(), |x| format!("{x:.3}"));
+                say!(
+                    r,
+                    "{name:<8} {:>12.3e} {:>12.3e} {:>12.3e} {:>12.3e} {:>7} {:>7} {:>10}",
+                    b.noise[i], c.sigma_lag2[i], c.sigma_lag4[i], c.sigma_far[i],
+                    num(c.rho_lag1[i]), num(c.rho_lag2[i]), num(c.ratio[i])
+                );
+            }
+        }
+    }
+    let t = b.tile_noise;
+    say!(r, "Tile median, analytic SE: {:.3e} from lag-1 sigma, {} from lag-8 sigma", t.analytic_se, sci(t.analytic_se_far));
+    say!(r, "Tile median, adjacent-difference scatter / sqrt(2): {} ({} pairs)", sci(t.adjacent_sigma), t.adjacent_pairs);
+    say!(r, "Tile median, empirical floor (2nd differences): {} ({} x analytic lag-1 SE)",
+        sci(t.floor), t.floor.filter(|_| t.analytic_se > 0.0).map_or_else(|| "n/a".to_string(), |f| format!("{:.1}", f / t.analytic_se)));
+    say!(r, "Tolerance: in use {:.3e}, diagnostic {:.3e}", b.sky.tolerance, t.tolerance);
 }
 
 fn print_measured(r: &mut String, m: &Measured, spread_in: f64) {

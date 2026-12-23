@@ -72,6 +72,14 @@ const SLACK: f64 = 1e-12;
 const QUANTILE_ITERATIONS: usize = 60;
 const REFINE_ITERATIONS: usize = 8;
 const DESCENTS: usize = 8;
+/// Lag of the correlation-aware noise estimate: far enough for the short-range correlation of
+/// debayered or resampled data to have died out. `LAG_CHECK` shows whether it has.
+const LAG_FAR: usize = 8;
+const LAG_CHECK: usize = 4;
+/// The quantile of |second difference| used for the empirical tile floor, and the value that
+/// quantile has for a standard normal variable. A low quantile ignores edges and objects.
+const FLOOR_QUANTILE: f64 = 25.0;
+const FLOOR_QUANTILE_Z: f64 = 0.318_639_363_964_375;
 
 #[derive(Clone, Copy, Default)]
 pub struct Options {
@@ -142,6 +150,56 @@ pub struct Background {
     pub noise_reliability: NoiseReliability,
     /// How much of the frame is sky and signal, and whether `level` can be trusted.
     pub sky: SkyCoverage,
+    /// Diagnostic only: pixel noise at longer lags. Nothing reads it to make a decision.
+    /// `None` if no dark tile is wide enough.
+    pub correlation: Option<NoiseCorrelation>,
+    /// Diagnostic only: analytic against empirical scatter of the tile medians.
+    pub tile_noise: TileNoise,
+}
+
+/// Horizontal noise at several lags, on the darkest quarter of the tiles. Arrays are
+/// [R, G, B, luminance]. Each sigma is the robust scatter of the pixel differences at that lag
+/// divided by sqrt(2); the lag-1 value is `Background::noise`.
+///
+/// `rho_k = 1 - (sigma_k / sigma_far)^2`, which assumes that the noise is uncorrelated at
+/// `LAG_FAR` pixels. It is not a Pearson coefficient of the pixels, so stars and structure
+/// within a tile do not raise it.
+///
+/// Limits: horizontal only; structure finer than `LAG_FAR` pixels counts as correlation;
+/// coarsely quantised data give jumpy values.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NoiseCorrelation {
+    pub sigma_lag2: [f64; 4],
+    pub sigma_lag4: [f64; 4],
+    /// The correlation-aware noise estimate (lag `LAG_FAR`).
+    pub sigma_far: [f64; 4],
+    /// `None` where `sigma_far` is zero (not measurable).
+    pub rho_lag1: [Option<f64>; 4],
+    pub rho_lag2: [Option<f64>; 4],
+    /// `sigma_far / Background::noise`; `None` where the lag-1 noise is zero.
+    pub ratio: [Option<f64>; 4],
+}
+
+/// Scatter of the luminance tile medians: what white noise predicts and what the image shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TileNoise {
+    /// Standard error of a tile median from the lag-1 noise (typical over tiles). Three of
+    /// these, or one quantisation step if larger, is `SkyCoverage::tolerance`.
+    pub analytic_se: f64,
+    /// The same from `NoiseCorrelation::sigma_far`. It still treats pixels as independent.
+    pub analytic_se_far: Option<f64>,
+    /// Horizontally and vertically adjacent pairs of measured tiles.
+    pub adjacent_pairs: usize,
+    /// Robust scatter of the differences between adjacent tile medians, divided by sqrt(2).
+    /// A linear gradient is removed; curvature and structure are included.
+    pub adjacent_sigma: Option<f64>,
+    /// Empirical per-tile floor from a low quantile of the second differences of three
+    /// consecutive tiles, so that gradients and constant curvature cancel. Faint structure on
+    /// the scale of a few tiles still raises it.
+    pub floor: Option<f64>,
+    /// `3 * max(floor, analytic_se_far or analytic_se)`, at least one quantisation step.
+    /// Diagnostic only: the sky classification does not use it.
+    pub tolerance: f64,
 }
 
 /// How far a noise estimate can be trusted.
@@ -402,6 +460,8 @@ fn channel_stats(v: &mut [f32], saturation: Option<f32>) -> ChannelStats {
 
 /// One measured tile.
 struct Tile {
+    /// Top-left pixel, [x, y].
+    origin: [usize; 2],
     /// Median, for [R, G, B, luminance].
     level: [f64; 4],
     /// Noise, for [R, G, B, luminance].
@@ -448,7 +508,7 @@ fn measure_tile(img: &Img, valid: &[bool], tx: usize, ty: usize) -> Option<Tile>
         // MAD about the median step removes a linear gradient.
         noise[plane] = MAD_TO_SIGMA * median_mad(&mut steps).1 / std::f64::consts::SQRT_2;
     }
-    Some(Tile { level, noise, step, count, centre: [(tx + x1) as f64 / 2.0, (ty + y1) as f64 / 2.0] })
+    Some(Tile { origin: [tx, ty], level, noise, step, count, centre: [(tx + x1) as f64 / 2.0, (ty + y1) as f64 / 2.0] })
 }
 
 fn background(img: &Img, valid: &[bool]) -> Option<Background> {
@@ -468,6 +528,9 @@ fn background(img: &Img, valid: &[bool]) -> Option<Background> {
     let step: [f64; 3] = std::array::from_fn(|c| typical(&|t| t.step[c]));
     let noise_reliability = noise_reliability(&noise, step);
     let sky = sky_coverage(&tiles, (img.w, img.h), level[3], noise[3], &noise_reliability);
+    let correlation = noise_correlation(img, valid, dark, &noise);
+    let far = correlation.map(|c| c.sigma_far[3]);
+    let tile_noise = tile_noise(&tiles, (img.w, img.h), noise[3], far, step);
     Some(Background {
         level,
         noise,
@@ -476,7 +539,112 @@ fn background(img: &Img, valid: &[bool]) -> Option<Background> {
         tiles_total: tiles.len(),
         noise_reliability,
         sky,
+        correlation,
+        tile_noise,
     })
+}
+
+/// Noise of one tile and plane from differences `lag` pixels apart, as in `measure_tile`.
+fn lag_noise(img: &Img, valid: &[bool], [tx, ty]: [usize; 2], plane: usize, lag: usize) -> Option<f32> {
+    let (x1, y1) = ((tx + TILE).min(img.w), (ty + TILE).min(img.h));
+    let mut steps = Vec::with_capacity(TILE * TILE);
+    for y in ty..y1 {
+        for x in tx..x1.saturating_sub(lag) {
+            let i = y * img.w + x;
+            if valid[i] && valid[i + lag] {
+                steps.push(sample(img.px[i + lag], plane) - sample(img.px[i], plane));
+            }
+        }
+    }
+    (steps.len() >= TILE_MIN).then(|| (MAD_TO_SIGMA * median_mad(&mut steps).1 / std::f64::consts::SQRT_2) as f32)
+}
+
+/// Only the dark tiles are read again, so the cost is a fraction of the tile pass.
+fn noise_correlation(img: &Img, valid: &[bool], dark: &[Tile], noise: &[f64; 4]) -> Option<NoiseCorrelation> {
+    // [lag][plane], the typical value over the tiles that could be measured.
+    let mut sigma = [[0.0f64; 4]; 3];
+    for (out, lag) in sigma.iter_mut().zip([2, LAG_CHECK, LAG_FAR]) {
+        for (plane, out) in out.iter_mut().enumerate() {
+            let mut v: Vec<f32> = dark.par_iter().filter_map(|t| lag_noise(img, valid, t.origin, plane, lag)).collect();
+            if v.is_empty() {
+                return None;
+            }
+            *out = median(&mut v);
+        }
+    }
+    let [sigma_lag2, sigma_lag4, sigma_far] = sigma;
+    // `noise` went through f32 in the same way, so equal inputs compare equal.
+    let rho = |s: [f64; 4]| std::array::from_fn(|c| (sigma_far[c] > 0.0).then(|| 1.0 - (s[c] / sigma_far[c]).powi(2)));
+    Some(NoiseCorrelation {
+        sigma_lag2,
+        sigma_lag4,
+        sigma_far,
+        rho_lag1: rho(*noise),
+        rho_lag2: rho(sigma_lag2),
+        ratio: std::array::from_fn(|c| (noise[c] > 0.0).then(|| sigma_far[c] / noise[c])),
+    })
+}
+
+/// Works on the tile medians that are already measured; no pixel is read.
+fn tile_noise(tiles: &[Tile], (w, h): (usize, usize), noise: f64, noise_far: Option<f64>, step: [f64; 3]) -> TileNoise {
+    let (cols, rows) = (w.div_ceil(TILE), h.div_ceil(TILE));
+    let mut grid = vec![None; cols * rows];
+    for t in tiles {
+        grid[t.origin[1] / TILE * cols + t.origin[0] / TILE] = Some(t.level[3]);
+    }
+    // First and second differences, per direction (x, then y).
+    let mut first: [Vec<f64>; 2] = Default::default();
+    let mut second: [Vec<f64>; 2] = Default::default();
+    for y in 0..rows {
+        for x in 0..cols {
+            let i = y * cols + x;
+            let Some(a) = grid[i] else { continue };
+            for (axis, (stride, left)) in [(1, cols - x), (cols, rows - y)].into_iter().enumerate() {
+                let Some(b) = (left > 1).then(|| grid[i + stride]).flatten() else { continue };
+                first[axis].push(b - a);
+                if let Some(c) = (left > 2).then(|| grid[i + 2 * stride]).flatten() {
+                    second[axis].push(a - 2.0 * b + c);
+                }
+            }
+        }
+    }
+    // |difference - median of its direction|, pooled and sorted.
+    let spread = |d: [Vec<f64>; 2]| {
+        let mut out = Vec::new();
+        for mut v in d {
+            v.sort_by(f64::total_cmp);
+            if let Some(&middle) = v.get(v.len() / 2) {
+                out.extend(v.iter().map(|x| (x - middle).abs() as f32));
+            }
+        }
+        out.sort_by(f32::total_cmp);
+        out
+    };
+    let adjacent_pairs = first[0].len() + first[1].len();
+    let (first, second) = (spread(first), spread(second));
+    let adjacent_sigma =
+        (!first.is_empty()).then(|| MAD_TO_SIGMA * percentile(&first, 50.0) / std::f64::consts::SQRT_2);
+    // The variance of a second difference of independent values is 6 times theirs.
+    let floor = (!second.is_empty()).then(|| percentile(&second, FLOOR_QUANTILE) / (FLOOR_QUANTILE_Z * 6f64.sqrt()));
+
+    let mut inverse_root: Vec<f32> = tiles.iter().map(|t| (1.0 / (t.count as f64).sqrt()) as f32).collect();
+    let per_sigma = MEDIAN_SE * median(&mut inverse_root);
+    let analytic_se = per_sigma * noise;
+    let analytic_se_far = noise_far.map(|s| per_sigma * s);
+    let scale = floor.unwrap_or(0.0).max(analytic_se_far.unwrap_or(analytic_se));
+    TileNoise {
+        analytic_se,
+        analytic_se_far,
+        adjacent_pairs,
+        adjacent_sigma,
+        floor,
+        tolerance: (SIGNIFICANCE * scale).max(lattice(step)) + SLACK,
+    }
+}
+
+/// One quantisation step of the luminance, or 0 if a channel has none.
+fn lattice(step: [f64; 3]) -> f64 {
+    if step.iter().all(|s| *s > 0.0) { 0.2126 * step[0] + 0.7152 * step[1] + 0.0722 * step[2] } else { 0.0 }
 }
 
 fn noise_reliability(noise: &[f64; 4], step: [f64; 3]) -> NoiseReliability {
@@ -609,8 +777,7 @@ fn sky_surface(pts: &[[f64; 3]], tolerance: &[f64], shift: f64) -> Plane {
 fn sky_coverage(tiles: &[Tile], (w, h): (usize, usize), estimate: f64, noise: f64, check: &NoiseReliability) -> SkyCoverage {
     let n = tiles.len();
     // Medians of quantised data sit on a lattice; one step of it is the least a tile can be told apart by.
-    let step = check.step;
-    let lattice = if step.iter().all(|s| *s > 0.0) { 0.2126 * step[0] + 0.7152 * step[1] + 0.0722 * step[2] } else { 0.0 };
+    let lattice = lattice(check.step);
     let tolerance: Vec<f64> =
         tiles.iter().map(|t| (SIGNIFICANCE * MEDIAN_SE * noise / (t.count as f64).sqrt()).max(lattice) + SLACK).collect();
     let pts: Vec<[f64; 3]> = tiles.iter().map(|t| [t.centre[0] / w as f64, t.centre[1] / h as f64, t.level[3]]).collect();
@@ -1269,5 +1436,262 @@ mod tests {
         let start = std::time::Instant::now();
         run(&img);
         println!("24 Mpx RGB: {:.2?}", start.elapsed());
+    }
+
+    // ------------------------------------------------------------- stage 4.8a diagnostics
+
+    /// Unit-variance noise averaged over three horizontal neighbours: rho1 = 2/3, rho2 = 1/3,
+    /// uncorrelated from lag 3 on.
+    fn correlated(x: usize, y: usize, w: usize) -> f64 {
+        let i = y * (w + 2) + x;
+        (gauss(i) + gauss(i + 1) + gauss(i + 2)) / 3f64.sqrt()
+    }
+
+    #[test]
+    fn white_noise_keeps_the_old_results_and_shows_no_correlation() {
+        let sigma = 0.01;
+        let bg = background_of(&sky(1280, 640, 0.1, sigma, |_, _| 0.0));
+        // Recorded with the code from before the diagnostics were added.
+        close(bg.level[3], 0.09976557642221451, 1e-12);
+        close(bg.noise[3], 0.009999134112149477, 1e-12);
+        close(bg.spread, 0.0006376232951879474, 1e-12);
+        close(bg.sky.tolerance, 0.0005874401327345599, 1e-12);
+        close(bg.sky.level, 0.0999777615070343, 1e-12);
+        close(bg.sky.gradient, 0.00010760049596141019, 1e-12);
+        assert_eq!((bg.sky.sky_fraction, bg.sky.signal_fraction, bg.sky.below_fraction), (0.995, 0.005, 0.0));
+        assert_eq!(bg.sky.confidence, SkyConfidence::Reliable);
+
+        let c = bg.correlation.expect("correlation");
+        for plane in 0..4 {
+            close(c.rho_lag1[plane].unwrap(), 0.0, 0.03);
+            close(c.rho_lag2[plane].unwrap(), 0.0, 0.03);
+            close(c.ratio[plane].unwrap(), 1.0, 0.02);
+            close(c.sigma_far[plane], sigma, 0.02 * sigma);
+        }
+        let t = bg.tile_noise;
+        close(t.analytic_se, MEDIAN_SE * sigma / 64.0, 0.02 * t.analytic_se);
+        // Two independent routes to the same quantity agree when the noise model is right.
+        close(t.floor.unwrap(), t.analytic_se, 0.25 * t.analytic_se);
+        close(t.adjacent_sigma.unwrap(), t.analytic_se, 0.25 * t.analytic_se);
+        // 19 x 10 horizontal and 20 x 9 vertical neighbours.
+        assert_eq!(t.adjacent_pairs, 370);
+    }
+
+    #[test]
+    fn correlated_noise_is_understated_at_lag_one_and_detected() {
+        let sigma = 0.01;
+        let bg = background_of(&grey(1280, 640, |x, y| (0.1 + sigma * correlated(x, y, 1280)) as f32));
+        // The existing estimate is low by sqrt(1 - 2/3).
+        close(bg.noise[3], sigma / 3f64.sqrt(), 0.03 * sigma);
+        let c = bg.correlation.unwrap();
+        close(c.sigma_far[3], sigma, 0.02 * sigma);
+        close(c.sigma_lag4[3], sigma, 0.02 * sigma);
+        close(c.rho_lag1[3].unwrap(), 2.0 / 3.0, 0.03);
+        close(c.rho_lag2[3].unwrap(), 1.0 / 3.0, 0.03);
+        close(c.ratio[3].unwrap(), 3f64.sqrt(), 0.05);
+        // The tile medians scatter more than the lag-1 noise predicts.
+        let t = bg.tile_noise;
+        assert!(t.floor.unwrap() > 1.7 * t.analytic_se, "{t:?}");
+        assert!(t.tolerance > 1.7 * bg.sky.tolerance, "{t:?} {:?}", bg.sky);
+    }
+
+    #[test]
+    fn a_curved_background_exposes_the_limits_of_the_plane_model() {
+        let (w, h, sigma) = (1280, 640, 0.002);
+        // The same faint diffuse emission (two sigma at its peak) on a flat and on a curved sky.
+        let faint = |x: usize, y: usize| {
+            let (dx, dy) = (x as f64 - 640.0, y as f64 - 320.0);
+            0.004 * (-(dx * dx + dy * dy) / (2.0 * 150.0 * 150.0)).exp()
+        };
+        let bowl = |amplitude: f64| {
+            background_of(&sky(w, h, 0.1, sigma, |x, y| {
+                let (u, v) = (2.0 * x as f64 / w as f64 - 1.0, 2.0 * y as f64 / h as f64 - 1.0);
+                faint(x, y) + amplitude * (u * u + v * v)
+            }))
+        };
+        let (flat, mild, bent) = (bowl(0.0), bowl(0.001), bowl(0.02));
+        assert_eq!(flat.sky.confidence, SkyConfidence::Reliable, "{:?}", flat.sky);
+        // About half the frame: the rest is the emission itself.
+        close(flat.sky.sky_fraction, 0.47, 0.02);
+        // Strong curvature: the plane loses the sky, and the existing issues say so.
+        let s = bent.sky;
+        assert!(s.sky_fraction < 0.1, "{s:?}");
+        assert_eq!(s.confidence, SkyConfidence::Unreliable, "{s:?}");
+        assert!(s.issues.no_sky_support, "{s:?}");
+        // KNOWN GAP, pinned as current behaviour: a mild bowl (one noise sigma from centre to
+        // corner) loses most of the sky and is still reported as reliable.
+        let s = mild.sky;
+        close(s.sky_fraction, 0.14, 0.02);
+        assert_eq!((s.confidence, s.issues), (SkyConfidence::Reliable, SkyIssues::default()), "{s:?}");
+        // The noise is not the cause, and the second differences are blind to the curvature
+        // while adjacent differences are not.
+        let t = bent.tile_noise;
+        close(bent.noise[3], sigma, 0.03 * sigma);
+        assert!(t.floor.unwrap() < 2.0 * t.analytic_se, "{t:?}");
+        assert!(t.adjacent_sigma.unwrap() > 5.0 * t.floor.unwrap(), "{t:?}");
+    }
+
+    #[test]
+    fn rgb_channels_with_different_backgrounds_are_measured_separately() {
+        let (w, h) = (640, 640);
+        let (level, sigma) = ([0.10, 0.11, 0.13], [0.002, 0.003, 0.004]);
+        let px: Vec<[f32; 3]> =
+            (0..w * h).map(|i| std::array::from_fn(|c| (level[c] + sigma[c] * gauss(i * 3 + c)) as f32)).collect();
+        let a = run(&Img { w, h, px: px.clone() });
+        let bg = a.background.unwrap();
+        let corr = bg.correlation.unwrap();
+        for c in 0..3 {
+            let mut v: Vec<f32> = px.iter().map(|p| p[c]).collect();
+            sort(&mut v);
+            let s = &a.channels[c];
+            assert_eq!((s.min, s.max), (v[0], v[v.len() - 1]));
+            assert_eq!(s.median, percentile(&v, 50.0));
+            close(s.mean, level[c], 0.02 * sigma[c]);
+            close(s.std_dev, sigma[c], 0.02 * sigma[c]);
+            close(bg.level[c], level[c], 0.5 * sigma[c]);
+            close(bg.noise[c], sigma[c], 0.03 * sigma[c]);
+            close(corr.sigma_far[c], sigma[c], 0.03 * sigma[c]);
+            close(corr.rho_lag1[c].unwrap(), 0.0, 0.04);
+        }
+        let weights = [0.2126, 0.7152, 0.0722];
+        close(bg.level[3], (0..3).map(|c| weights[c] * level[c]).sum(), 5e-4);
+        close(bg.noise[3], (0..3).map(|c| (weights[c] * sigma[c]).powi(2)).sum::<f64>().sqrt(), 1e-4);
+    }
+
+    #[test]
+    fn diagnostics_are_absent_rather_than_wrong_when_unmeasurable() {
+        let bg = background_of(&grey(256, 256, |_, _| 0.5));
+        let c = bg.correlation.unwrap();
+        assert_eq!((c.rho_lag1, c.rho_lag2, c.ratio), ([None; 4], [None; 4], [None; 4]));
+        // Too narrow for a lag of 8.
+        let bg = background_of(&sky(8, 256, 0.1, 0.01, |_, _| 0.0));
+        assert!(bg.correlation.is_none() && bg.tile_noise.analytic_se_far.is_none());
+        // One tile: no neighbours.
+        let t = background_of(&sky(64, 64, 0.1, 0.01, |_, _| 0.0)).tile_noise;
+        assert_eq!((t.adjacent_pairs, t.adjacent_sigma, t.floor), (0, None, None));
+        assert!(t.tolerance.is_finite() && t.tolerance > 0.0);
+    }
+
+    // ------------------------------------------------------------- NGC 281 reference
+
+    /// Tile statistics of a 3840 x 2160 OSC stack of NGC 281 (65 x 180 s), written by
+    /// `ngc281_fits_validation`. Luminance only; no pixels.
+    const NGC281: &str = include_str!("../tests/fixtures/ngc281_tiles.txt");
+
+    struct Fixture {
+        size: (usize, usize),
+        /// `Background::level[3]` and `noise[3]`.
+        estimate: f64,
+        noise: f64,
+        noise_far: f64,
+        step: [f64; 3],
+        tiles: Vec<Tile>,
+    }
+
+    fn fixture_text(size: (usize, usize), bg: &Background, tiles: &[Tile]) -> String {
+        let step = bg.noise_reliability.step;
+        let mut out = format!(
+            "# width height level noise noise_lag8 step_r step_g step_b, then: x y median count\n{} {} {:?} {:?} {:?} {:?} {:?} {:?}\n",
+            size.0, size.1, bg.level[3], bg.noise[3], bg.correlation.unwrap().sigma_far[3], step[0], step[1], step[2]
+        );
+        for t in tiles {
+            out += &format!("{} {} {:?} {}\n", t.origin[0], t.origin[1], t.level[3], t.count);
+        }
+        out
+    }
+
+    fn fixture() -> Fixture {
+        let mut lines = NGC281.lines().filter(|l| !l.starts_with('#')).map(|l| l.split_whitespace().collect::<Vec<_>>());
+        let head: Vec<f64> = lines.next().unwrap().iter().map(|v| v.parse().unwrap()).collect();
+        let tiles = lines
+            .map(|f| {
+                let origin: [usize; 2] = [f[0].parse().unwrap(), f[1].parse().unwrap()];
+                let median: f64 = f[2].parse().unwrap();
+                Tile {
+                    origin,
+                    level: [median; 4],
+                    noise: [0.0; 4],
+                    step: [0.0; 3],
+                    count: f[3].parse().unwrap(),
+                    centre: [0, 1].map(|a| (origin[a] + (origin[a] + TILE).min(head[a] as usize)) as f64 / 2.0),
+                }
+            })
+            .collect();
+        Fixture {
+            size: (head[0] as usize, head[1] as usize),
+            estimate: head[2],
+            noise: head[3],
+            noise_far: head[4],
+            step: [head[5], head[6], head[7]],
+            tiles,
+        }
+    }
+
+    /// Locks what the current plane model and the diagnostics say about real data. A later
+    /// stage that changes the sky model is expected to change the first half.
+    #[test]
+    fn ngc281_tile_fixture() {
+        let mut f = fixture();
+        assert_eq!(f.tiles.len(), 2040);
+        let t = tile_noise(&f.tiles, f.size, f.noise, Some(f.noise_far), f.step);
+        close(f.noise, 1.089e-4, 1e-7);
+        close(f.noise_far, 1.555e-4, 1e-7);
+        close(t.analytic_se, 2.132e-6, 1e-9);
+        close(t.adjacent_sigma.unwrap(), 2.068e-5, 1e-8);
+        close(t.floor.unwrap(), 1.596e-5, 1e-8);
+        close(t.tolerance, 4.789e-5, 1e-8);
+
+        f.tiles.sort_by(|a, b| a.level[3].total_cmp(&b.level[3]));
+        let resolution = f.noise / f.step.iter().copied().fold(0.0, f64::max);
+        let check = NoiseReliability { quality: NoiseQuality::Reliable, zero: false, step: f.step, resolution };
+        let s = sky_coverage(&f.tiles, f.size, f.estimate, f.noise, &check);
+        close(s.sky_fraction, 0.007, 0.0005);
+        close(s.signal_fraction, 0.991, 0.0005);
+        close(s.tolerance, 6.397e-6, 1e-9);
+        assert_eq!(s.confidence, SkyConfidence::Unreliable);
+        assert!(s.issues.no_sky_support, "{s:?}");
+    }
+
+    /// The real file through the application's loader and analyzer:
+    /// `DSOPUS_NGC281_FITS=/path/to.fits cargo test ngc281_fits -- --ignored --nocapture`.
+    /// With `DSOPUS_WRITE_FIXTURE=1` it rewrites the tile fixture instead of checking it.
+    #[test]
+    #[ignore]
+    fn ngc281_fits_validation() {
+        let path = std::env::var("DSOPUS_NGC281_FITS").expect("set DSOPUS_NGC281_FITS to the NGC 281 stack");
+        let (img, _) = crate::io::load(std::path::Path::new(&path)).unwrap();
+        let start = std::time::Instant::now();
+        let a = run(&img);
+        println!("analyze: {:.2?}", start.elapsed());
+        assert_eq!((a.width, a.height), (3840, 2160));
+        let bg = a.background.unwrap();
+        let c = bg.correlation.unwrap();
+        println!("noise {:?}\n{c:?}\n{:?}\n{:?}", bg.noise, bg.tile_noise, bg.sky);
+        assert_eq!(bg.tiles_total, 2040);
+        close(bg.noise[3], 1.08e-4, 3e-6);
+        close(c.sigma_far[3], 1.52e-4, 6e-6);
+        // The 4.7.2 report gave 0.72; difference-based noise correlation is about 0.51.
+        close(c.rho_lag1[3].unwrap(), 0.51, 0.03);
+        close(bg.sky.sky_fraction, 0.007, 0.001);
+
+        // Cost of the two new steps alone.
+        let empty = empty_region(&img);
+        let valid: Vec<bool> = img.px.par_iter().zip(&empty).map(|(p, &e)| !e && finite(p)).collect();
+        let origins: Vec<(usize, usize)> =
+            (0..img.h).step_by(TILE).flat_map(|y| (0..img.w).step_by(TILE).map(move |x| (x, y))).collect();
+        let mut tiles: Vec<Tile> = origins.par_iter().filter_map(|&(x, y)| measure_tile(&img, &valid, x, y)).collect();
+        let text = fixture_text((img.w, img.h), &bg, &tiles);
+        if std::env::var_os("DSOPUS_WRITE_FIXTURE").is_some() {
+            std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ngc281_tiles.txt"), text).unwrap();
+        } else {
+            assert_eq!(text, NGC281, "the tile fixture does not match this file");
+        }
+
+        // The right third is the cleanest sky by eye; the report measured about 1.35e-5 there.
+        let right: Vec<Tile> = tiles.drain(..).filter(|t| t.origin[0] >= 40 * TILE).collect();
+        let clean = tile_noise(&right, (img.w, img.h), bg.noise[3], Some(c.sigma_far[3]), bg.noise_reliability.step);
+        println!("right third: {clean:?}");
+        close(clean.floor.unwrap(), 1.35e-5, 2e-6);
+        close(clean.adjacent_sigma.unwrap(), 1.35e-5, 2e-6);
     }
 }
