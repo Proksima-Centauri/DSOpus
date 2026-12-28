@@ -1,0 +1,33 @@
+/* Claude colors for libadwaita widgets without application styles. */
+@define-color window_bg_color #141413;
+@define-color window_fg_color #f0eee6;
+@define-color view_bg_color #141413;
+@define-color view_fg_color #f0eee6;
+@define-color headerbar_bg_color #211f1c;
+@define-color headerbar_fg_color #faf9f5;
+@define-color card_bg_color #211f1c;
+@define-color card_fg_color #f0eee6;
+@define-color popover_bg_color #292622;
+@define-color dialog_bg_color #211f1c;
+@define-color accent_bg_color #c96442;
+@define-color accent_color #d97757;
+
+window.claude-theme windowtitle,
+window.claude-theme label.heading,
+window.claude-theme label.title,
+window.claude-theme label.title-4,
+window.claude-theme .altair-response {
+  font-family: "Noto Serif", "Liberation Serif", Georgia, serif;
+}
+
+window.claude-theme .altair-response { color: #faf9f5; }
+window.claude-theme .altair-user {
+  background-color: alpha(#c96442, 0.16);
+  border-color: alpha(#d97757, 0.22);
+}
+window.claude-theme .altair-input { border-color: alpha(#d97757, 0.3); }
+window.claude-theme .altair-input:focus-within { border-color: #d97757; }
+window.claude-theme button.suggested-action,
+window.claude-theme .workflow-steps > .workflow-step:checked {
+  color: #141413;
+}

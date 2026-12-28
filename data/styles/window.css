@@ -4,7 +4,7 @@ window.dsopus-theme headerbar {
   padding: 4px 10px;
   background: linear-gradient(110deg, #121722, #151725 58%, #17182b);
   border-bottom: 1px solid @opus_border;
-  box-shadow: 0 1px 18px alpha(#665cff, 0.08);
+  box-shadow: 0 1px 18px alpha(@opus_accent_secondary, 0.08);
 }
 window.dsopus-theme headerbar windowhandle { background: transparent; }
 window.dsopus-theme paned > separator { background-color: alpha(#b8c2db, 0.08); min-width: 1px; min-height: 1px; }
@@ -26,7 +26,7 @@ window.dsopus-theme preferencesrow separator, window.dsopus-theme actionrow sepa
 window.dsopus-theme dialog { color: @opus_text; background: linear-gradient(145deg, #151b27, #10141d); border: 1px solid @opus_border; border-radius: 16px; }
 window.dsopus-theme separator { background-color: @opus_border; }
 window.dsopus-theme scrollbar slider { background-color: alpha(#aeb8d0, 0.28); border-radius: 999px; }
-window.dsopus-theme scrollbar slider:hover { background-color: alpha(#c4bdff, 0.48); }
+window.dsopus-theme scrollbar slider:hover { background-color: alpha(@opus_accent, 0.48); }
 window.dsopus-theme popover > contents,
 window.dsopus-theme popover contents,
 window.dsopus-theme tooltip > contents,
@@ -39,10 +39,10 @@ window.dsopus-theme tooltip {
 }
 window.dsopus-theme popover modelbutton { color: @opus_text; border-radius: 7px; transition: background-color 120ms ease; }
 window.dsopus-theme popover modelbutton:hover,
-window.dsopus-theme popover modelbutton:focus { background-color: alpha(#9d94ff, 0.12); }
+window.dsopus-theme popover modelbutton:focus { background-color: alpha(@opus_accent_secondary, 0.12); }
 window.dsopus-theme popover separator { background-color: alpha(#aeb8d0, 0.12); }
 window.dsopus-theme progressbar trough { min-height: 7px; background-color: #242a37; border: 1px solid alpha(#aeb8d0, 0.12); border-radius: 999px; }
-window.dsopus-theme progressbar progress { min-height: 7px; background: linear-gradient(90deg, #6683e6, #7d8cff); border-radius: 999px; }
+window.dsopus-theme progressbar progress { min-height: 7px; background: linear-gradient(90deg, @opus_accent_secondary, @opus_accent_secondary); border-radius: 999px; }
 window.dsopus-theme progressbar text { color: @opus_text; font-size: 9pt; }
 window.dsopus-theme toast { color: @opus_text; background: linear-gradient(120deg, #1a2130, #151a25); border: 1px solid alpha(#aeb8d0, 0.2); border-radius: 12px; box-shadow: 0 8px 24px alpha(#000, 0.28); }
 window.dsopus-theme .document-status {
@@ -59,8 +59,8 @@ window.dsopus-theme .document-status.status-saved { background-color: alpha(#9bd
 window.dsopus-theme .document-status.status-saved .status-dot { color: #9bd6b2; }
 window.dsopus-theme .document-status.status-unsaved { background-color: alpha(#eac779, 0.08); border-color: alpha(#eac779, 0.22); }
 window.dsopus-theme .document-status.status-unsaved .status-dot { color: #eac779; }
-window.dsopus-theme .document-status.status-saving { background-color: alpha(#a9a0ff, 0.08); border-color: alpha(#a9a0ff, 0.22); }
-window.dsopus-theme .document-status.status-saving .status-dot { color: #a9a0ff; }
+window.dsopus-theme .document-status.status-saving { background-color: alpha(@opus_accent, 0.08); border-color: alpha(@opus_accent, 0.22); }
+window.dsopus-theme .document-status.status-saving .status-dot { color: @opus_accent; }
 window.dsopus-theme .document-status.status-error { background-color: alpha(#ff777f, 0.08); border-color: alpha(#ff777f, 0.24); }
 window.dsopus-theme .document-status.status-error .status-dot,
 window.dsopus-theme .document-status.status-error .status-text { color: #ff858b; }

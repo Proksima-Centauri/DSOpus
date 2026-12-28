@@ -2,6 +2,16 @@ mod altair;
 mod altair_tools;
 mod analysis_window;
 mod analyzer;
+pub mod astronomy;
+pub mod gaia;
+pub mod dust_map;
+mod dust_hdf5;
+mod dust_wang;
+mod galaxy_model;
+mod nebula_catalog;
+pub mod plate_solver;
+pub mod scene3d;
+mod renderer3d;
 mod asinh_estimator;
 mod background;
 mod debayer;
@@ -441,6 +451,9 @@ struct State {
     hot_busy: Cell<bool>,
     /// Pointer position over the main image.
     cursor: Cell<Option<(f64, f64)>>,
+    scene_3d: RefCell<Option<scene3d::Scene3d>>,
+    scene_3d_texture: RefCell<Option<(u32, u32, Vec<u8>, Vec<u8>)>>,
+    scene_3d_busy: Cell<bool>,
 }
 
 type App = Rc<State>;
@@ -728,6 +741,8 @@ fn open_path_then(s: &App, path: std::path::PathBuf, done: impl FnOnce(&App, Res
 }
 
 fn loaded(s: &App, d: Doc, name: &str) {
+    s.scene_3d.borrow_mut().take();
+    s.scene_3d_texture.borrow_mut().take();
     let (w, h, fits, star) = (d.full.w, d.full.h, d.meta.fits, d.star);
     s.title.set_title(name);
     s.title.set_subtitle(&format!("{w} × {h} px"));
@@ -1150,6 +1165,7 @@ fn build(app: &adw::Application) {
         hot_toggle: gtk::ToggleButton::builder().label(tr("Paint hot pixels")).tooltip_text(tr("Turn the brush on or off")).build(),
         hot_size: Cell::new(12.0), hot_window: Cell::new(2), hot_path: Default::default(), hot_queue: Default::default(),
         hot_busy: Default::default(), cursor: Default::default(),
+        scene_3d: Default::default(), scene_3d_texture: Default::default(), scene_3d_busy: Default::default(),
     });
     let changed = |s: &App| {
         let s = s.clone();
@@ -1160,6 +1176,7 @@ fn build(app: &adw::Application) {
     let (left, tools) = ui::panel(410);
     left.add_css_class("workflow-sidebar");
     let pages = steps::wizard(&tools);
+    renderer3d::wizard_section(&pages[6], &s);
     let histogram_card = gtk::Box::new(gtk::Orientation::Vertical, 0);
     let g = histogram_card.clone();
     g.append(&ui::fixed_card(&s.histogram));

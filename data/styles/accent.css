@@ -1,0 +1,54 @@
+/* Shared accent styling also covers native libadwaita controls. */
+window.accent-themed button.suggested-action {
+  color: @opus_on_accent;
+  background: linear-gradient(120deg, @opus_accent, @opus_accent_secondary);
+  border-color: alpha(@opus_accent, 0.65);
+}
+window.accent-themed button.suggested-action:hover {
+  background: @opus_accent;
+}
+window.accent-themed .workflow-steps > .workflow-step:checked {
+  color: @opus_on_accent;
+  background: linear-gradient(125deg, @opus_accent, @opus_accent_secondary);
+  border-color: @opus_accent;
+  box-shadow: 0 0 13px @opus_glow;
+}
+window.accent-themed .workflow-steps > .workflow-step:hover:not(:checked):not(:disabled) {
+  border-color: alpha(@opus_accent, 0.36);
+}
+window.accent-themed .image-toolbar button:checked,
+window.accent-themed button:checked,
+window.accent-themed switch:checked {
+  color: @opus_on_accent;
+  background: @opus_accent_secondary;
+  border-color: @opus_accent;
+}
+window.accent-themed scale highlight { background: @opus_accent; }
+window.accent-themed scale.gradient trough highlight,
+window.accent-themed scale.gradient trough fill {
+  background: none;
+  border: none;
+  box-shadow: none;
+  outline: none;
+  min-height: 0;
+}
+window.accent-themed progressbar progress { background: @opus_accent; }
+window.accent-themed textview text selection,
+window.accent-themed entry selection,
+window.accent-themed label selection {
+  background-color: @accent_bg_color;
+  color: @accent_fg_color;
+}
+window.accent-themed scale slider {
+  border-color: @opus_accent;
+  box-shadow: 0 0 9px @opus_glow;
+}
+window.accent-themed checkbutton:checked check,
+window.accent-themed radiobutton:checked radio {
+  background-color: @opus_accent_secondary;
+  border-color: @opus_accent;
+}
+window.accent-themed popover modelbutton:hover,
+window.accent-themed popover modelbutton:focus {
+  background-color: alpha(@opus_accent, 0.15);
+}

@@ -97,6 +97,7 @@ fn polish_text(text: &str) -> Option<&'static str> {
         "Stretch" => "Rozciąganie",
         "Camera FITS" => "Camera FITS",
         "Star Processing" => "Obróbka gwiazd",
+        "Tricks and Effects" => "Triki i efekty",
         "Save" => "Zapis",
         "Back" => "Wstecz",
         "Next" => "Dalej",

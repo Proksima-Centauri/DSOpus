@@ -7,7 +7,7 @@ use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 /// Wizard: numbered step buttons, Back / Next and one screen per step.
 pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
-    const NAMES: [&str; 7] = ["Open & Crop", "Background Extraction", "Denoising", "Stretch", "Camera FITS", "Star Processing", "Save"];
+    const NAMES: [&str; 8] = ["Open & Crop", "Background Extraction", "Denoising", "Stretch", "Camera FITS", "Star Processing", "Tricks and Effects", "Save"];
     let stack = gtk::Stack::builder().hhomogeneous(false).vhomogeneous(false).transition_type(gtk::StackTransitionType::SlideLeftRight).build();
     let title = gtk::Label::builder().css_classes(["title-4"]).hexpand(true).wrap(true).label(tr(NAMES[0])).build();
     let back = gtk::Button::builder().icon_name("go-previous-symbolic").tooltip_text(tr("Back")).sensitive(false).build();
@@ -28,7 +28,7 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
                 stack.set_visible_child_name(&i.to_string());
                 title.set_label(name);
                 back.set_sensitive(i > 0);
-                next.set_sensitive(i < 6);
+                next.set_sensitive(i + 1 < NAMES.len());
             }
         });
         dots.append(&tab);
@@ -38,7 +38,7 @@ pub fn wizard(parent: &gtk::Box) -> Vec<gtk::Box> {
         let (stack, tabs) = (stack.clone(), tabs.clone());
         button.connect_clicked(move |_| {
             let now: i32 = stack.visible_child_name().and_then(|n| n.parse().ok()).unwrap_or(0);
-            tabs[(now + delta).clamp(0, 6) as usize].set_active(true);
+            tabs[(now + delta).clamp(0, (tabs.len() - 1) as i32) as usize].set_active(true);
         });
     }
     let nav = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).spacing(8).css_classes(["workflow-nav"]).build();
@@ -582,11 +582,11 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     let (mixer, mixer_on) = color_mixer(&pages[4], s);
 
     // 7. Save
-    watermark_group(&pages[6], s);
+    watermark_group(&pages[7], s);
     let format = gtk::DropDown::from_strings(&[("FITS 32-bit", "fits"), ("TIFF 32-bit", "tif"), ("PNG 16-bit", "png"), ("JPEG", "jpg")]
         .map(|(name, ext)| format!("{} (.{ext})", tr(name))).each_ref().map(String::as_str));
-    pages[6].append(&format);
-    button(&pages[6], "Quick Save", s, quick_save);
-    button(&pages[6], "Save As…", s, save);
+    pages[7].append(&format);
+    button(&pages[7], "Quick Save", s, quick_save);
+    button(&pages[7], "Save As…", s, save);
     (DevControls { sliders, tone, levels_on, curves_on, mixer, mixer_on }, format)
 }

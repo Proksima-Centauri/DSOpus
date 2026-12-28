@@ -6,6 +6,7 @@
   <meta name="theme-color" content="#090b10">
   <meta name="description" content="DSOpus — prosty, uporządkowany workflow do obróbki astrofotografii. Od surowego FITS do gotowego obrazu.">
   <title>DSOpus — Astrofotografia, bez zbędnej złożoności</title>
+  <link rel="stylesheet" href="website/viewer.css">
   <link rel="icon" type="image/png" href="https://raw.githubusercontent.com/Proksima-Centauri/DSOpus/main/data/icon.png">
   <link rel="preconnect" href="https://raw.githubusercontent.com">
   <style>
@@ -308,6 +309,7 @@
       <nav class="nav-links" id="navLinks" aria-label="Główna nawigacja">
         <a href="#workflow" data-i18n="navWorkflow">Workflow</a>
         <a href="#features" data-i18n="navFeatures">Możliwości</a>
+        <a href="#viewer3d" data-i18n="nav3d">Podgląd 3D</a>
         <a href="#about" data-i18n="navAbout">Dlaczego DSOpus</a>
         <a href="#downloads" data-i18n="navDownloads">Pobierz</a>
       </nav>
@@ -487,6 +489,51 @@
 
 
 
+    <section class="section viewer-section" id="viewer3d" aria-labelledby="viewerTitle">
+      <div class="container">
+        <div class="viewer-heading">
+          <div class="section-kicker" data-i18n="viewerKicker">PRZESTRZEŃ 3D</div>
+          <h2 id="viewerTitle" data-i18n="viewerTitle">Odkryj obraz w trzech wymiarach.</h2>
+          <p data-i18n="viewerLead">Oglądaj udostępnione sceny astronomiczne w trybie obrotu lub lotu.</p>
+        </div>
+        <div class="viewer-panel" id="viewerPanel">
+          <div class="viewer-toolbar">
+            <label><span data-i18n="viewerScene">Scena</span>
+              <select id="sceneSelect" disabled><option data-i18n="viewerNoScenes">Brak udostępnionych scen</option></select>
+            </label>
+            <label><span data-i18n="viewerScale">Skala</span>
+              <select id="sceneScale"><option data-i18n="viewerTrue">Skala rzeczywista</option><option data-i18n="viewerCube">Normalizacja do kostki</option></select>
+            </label>
+            <label><span data-i18n="viewerNav">Nawigacja</span>
+              <select id="sceneNav"><option data-i18n="viewerOrbit">Obrót</option><option data-i18n="viewerFlight">Statek kosmiczny</option></select>
+            </label>
+            <label><span data-i18n="viewerView">Widok</span>
+              <select id="scenePreset">
+                <option data-i18n="viewerReset">Resetuj kamerę</option><option data-i18n="viewerFront">Przód</option>
+                <option data-i18n="viewerBack">Tył</option><option data-i18n="viewerLeft">Lewo</option>
+                <option data-i18n="viewerRight">Prawo</option><option data-i18n="viewerTop">Góra</option>
+                <option data-i18n="viewerBottom">Dół</option><option data-i18n="viewerObserver">Obserwator</option>
+              </select>
+            </label>
+            <div class="viewer-switches">
+              <label><input id="showStars" type="checkbox" checked><span data-i18n="viewerStars">Gwiazdy</span></label>
+              <label><input id="showVolume" type="checkbox" checked><span data-i18n="viewerVolume">Mgławica / galaktyka</span></label>
+              <label><input id="showGrid" type="checkbox"><span data-i18n="viewerGrid">Siatka</span></label>
+              <label><input id="showDepth" type="checkbox" checked><span data-i18n="viewerDepth">Głębia</span></label>
+            </div>
+          </div>
+          <div class="viewer-stage">
+            <canvas id="sceneCanvas" tabindex="0" aria-label="Interaktywny widok 3D"></canvas>
+            <div class="viewer-empty" id="viewerEmpty">
+              <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><path d="M24 4 42 14v20L24 44 6 34V14L24 4Z M6 14l18 11 18-11 M24 25v19" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
+              <span id="viewerStatus" role="status" aria-live="polite" data-i18n="viewerWaiting">Sceny 3D pojawią się po opublikowaniu modeli.</span>
+            </div>
+          </div>
+        </div>
+        <p class="viewer-help" data-i18n="viewerHelp">Przeciągnij, aby obracać widok. W trybie statku użyj WASD, Q/E i myszy, aby poruszać się wewnątrz sceny. Kółko zmienia przybliżenie lub prędkość lotu.</p>
+      </div>
+    </section>
+
     <section class="simplicity" id="about">
       <div class="container">
         <div class="section-heading reveal">
@@ -559,7 +606,8 @@
   <script>
     const translations = {
       pl: {
-        navWorkflow:"Workflow",navFeatures:"Możliwości",navAbout:"Dlaczego DSOpus",navDownloads:"Pobierz",navRelease:"Wydania ↗",
+        navWorkflow:"Workflow",navFeatures:"Możliwości",nav3d:"Podgląd 3D",navAbout:"Dlaczego DSOpus",navDownloads:"Pobierz",navRelease:"Wydania ↗",
+        viewerKicker:"PRZESTRZEŃ 3D",viewerTitle:"Odkryj obraz w trzech wymiarach.",viewerLead:"Oglądaj udostępnione sceny astronomiczne w trybie obrotu lub lotu.",viewerScene:"Scena",viewerNoScenes:"Brak udostępnionych scen",viewerScale:"Skala",viewerTrue:"Skala rzeczywista",viewerCube:"Normalizacja do kostki",viewerNav:"Nawigacja",viewerOrbit:"Obrót",viewerFlight:"Statek kosmiczny",viewerView:"Widok",viewerReset:"Resetuj kamerę",viewerFront:"Przód",viewerBack:"Tył",viewerLeft:"Lewo",viewerRight:"Prawo",viewerTop:"Góra",viewerBottom:"Dół",viewerObserver:"Obserwator",viewerStars:"Gwiazdy",viewerVolume:"Mgławica / galaktyka",viewerGrid:"Siatka",viewerDepth:"Głębia",viewerWaiting:"Sceny 3D pojawią się po opublikowaniu modeli.",viewerHelp:"Przeciągnij, aby obracać widok. W trybie statku użyj WASD, Q/E i myszy, aby poruszać się wewnątrz sceny. Kółko zmienia przybliżenie lub prędkość lotu.",
         compareKicker:"Zobacz efekt obróbki",compareTitle:"Ten sam kadr.<br>Nowe spojrzenie.",compareLead:"Przesuń linię, aby porównać materiał przed obróbką z gotowym obrazem.",compareBefore:"PRZED",compareAfter:"PO",compareHint:"Przeciągnij suwak w lewo lub w prawo, aby odkryć różnicę.",
         eyebrow:"ASTROFOTOGRAFIA, W DOBRYM PORZĄDKU",heroLine1:"Twoje zdjęcia",heroLine2:"zasługują na własny blask.",heroLead:"Od pierwszego otwarcia pliku FITS do gotowego obrazu. DSOpus porządkuje obróbkę astrofotografii w prosty, siedmioetapowy proces.",heroPrimary:"Zobacz najnowsze wydanie",heroSecondary:"Poznaj workflow",metaDesktop:"Aplikacja desktopowa",metaRust:"Rust · GTK4",metaRelease:"Pierwsze wydanie 0.1.0",
         mockTitle:"Edycja obrazu",mockReady:"Gotowy",mockProcess:"TWÓJ PROCES",stepOpen:"Otwórz i przytnij",stepBackground:"Tło",stepNoise:"Odszumianie",stepStretch:"Rozciąganie",stepColor:"Kolor",stepStars:"Gwiazdy",stepSave:"Zapisz",mockZoom:"Dopasuj do okna · 67%",mockAdjust:"Dopasuj obraz",mockReset:"Resetuj",mockExposure:"Ekspozycja",mockContrast:"Kontrast",mockHighlights:"Światła",mockSaturation:"Nasycenie",mockMask:"Maska · aktywna",mockBottomLeft:"Podgląd obrazu · zmiany w czasie rzeczywistym",mockSaved:"Wszystko gotowe",
@@ -570,7 +618,8 @@
         downloadsKicker:"POBIERZ DSOPUS",macPriority:"PRZEDE WSZYSTKIM DLA macOS",downloadsTitle:"Twoje obserwacje.<br><span class='gradient-text'>Nowe możliwości.</span>",downloadsLead:"DSOpus powstaje przede wszystkim z myślą o użytkownikach Maca. Wybierz wersję dla swojego komputera i rozpocznij obróbkę astrofotografii.",downloadMac:"Pobierz na Maca",macRecommended:"Główna platforma · macOS",otherPlatforms:"Inne platformy",otherDownloads:"Pozostałe wersje",macBadge:"Polecane",macTileText:"Apple Silicon (M1–M5) lub Intel",downloadMacArm:"Apple Silicon ↓",downloadMacIntel:"Intel ↓",windowsTileText:"Windows 10 i nowsze",windowsComingSoon:"Wersja Windows będzie dostępna wkrótce.",linuxTileText:"Archiwum dla Linux x86_64",downloadWindows:"Pobierz",downloadLinux:"Pobierz Linux ↓",sourceTileTitle:"Kod źródłowy",sourceTileText:"Pobierz kod źródłowy wydania 0.1.0 Beta.",sourceButton:"Pobierz kod źródłowy",betaStatus:"BETA",downloadsNote:"DSOpus 0.1.0 Beta · macOS i Linux x86_64. Wersja Windows pojawi się wkrótce.",footerBy:"Projekt na GitHub",mockDisclaimer:"Poglądowa wizualizacja interfejsu — nie jest zrzutem ekranu aplikacji.",footerReleases:"Wydania",footerIssues:"Zgłoś problem"
       },
       en: {
-        navWorkflow:"Workflow",navFeatures:"Features",navAbout:"Why DSOpus",navDownloads:"Download",navRelease:"Releases ↗",
+        navWorkflow:"Workflow",navFeatures:"Features",nav3d:"3D viewer",navAbout:"Why DSOpus",navDownloads:"Download",navRelease:"Releases ↗",
+        viewerKicker:"3D SPACE",viewerTitle:"Explore the image in three dimensions.",viewerLead:"Explore published astronomical scenes in orbit or flight mode.",viewerScene:"Scene",viewerNoScenes:"No published scenes",viewerScale:"Scale",viewerTrue:"True scale",viewerCube:"Normalize to cube",viewerNav:"Navigation",viewerOrbit:"Orbit",viewerFlight:"Spacecraft",viewerView:"View",viewerReset:"Reset camera",viewerFront:"Front",viewerBack:"Back",viewerLeft:"Left",viewerRight:"Right",viewerTop:"Top",viewerBottom:"Bottom",viewerObserver:"Observer",viewerStars:"Stars",viewerVolume:"Nebula / galaxy",viewerGrid:"Grid",viewerDepth:"Depth",viewerWaiting:"3D scenes will appear when models are published.",viewerHelp:"Drag to rotate. In spacecraft mode use WASD, Q/E and the mouse to move inside the scene. The wheel changes zoom or flight speed.",
         compareKicker:"See the processing result",compareTitle:"The same frame.<br>A new perspective.",compareLead:"Move the divider to compare the original data with the finished image.",compareBefore:"BEFORE",compareAfter:"AFTER",compareHint:"Drag the slider left or right to reveal the difference.",
         eyebrow:"ASTROPHOTOGRAPHY, IN GOOD ORDER",heroLine1:"Your images",heroLine2:"deserve their own light.",heroLead:"From opening your first FITS file to the finished image. DSOpus turns astrophotography editing into a clear, seven-step workflow.",heroPrimary:"Explore the latest release",heroSecondary:"Explore the workflow",metaDesktop:"Desktop application",metaRust:"Rust · GTK4",metaRelease:"First release 0.1.0",
         mockTitle:"Image editing",mockReady:"Ready",mockProcess:"YOUR WORKFLOW",stepOpen:"Open & Crop",stepBackground:"Background",stepNoise:"Denoise",stepStretch:"Stretch",stepColor:"Colour",stepStars:"Stars",stepSave:"Save",mockZoom:"Fit to window · 67%",mockAdjust:"Adjust image",mockReset:"Reset",mockExposure:"Exposure",mockContrast:"Contrast",mockHighlights:"Highlights",mockSaturation:"Saturation",mockMask:"Mask · active",mockBottomLeft:"Image preview · live adjustments",mockSaved:"All set",
@@ -650,5 +699,6 @@
       window.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(drawStars, 140); }, {passive:true});
     }
   </script>
+  <script type="module" src="website/viewer.bundle.js"></script>
 </body>
 </html>

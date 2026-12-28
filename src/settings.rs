@@ -4,7 +4,8 @@ use adw::prelude::*;
 use gtk::glib;
 
 /// Saved names, in the order of the choices in the dialog.
-const THEMES: [&str; 5] = ["system", "fusion", "graphite", "light", "dsopus"];
+const THEMES: [&str; 6] = ["system", "fusion", "graphite", "light", "dsopus", "claude"];
+pub const CLAUDE_THEME: usize = 5;
 const LANGUAGES: [&str; 3] = ["system", "pl", "en"];
 const ACCENTS: [&str; 4] = ["violet", "mint", "ocean", "aurora"];
 
@@ -72,14 +73,15 @@ pub fn show(s: &App) {
     let row = |title: &str, names: &[&str], selected: usize| {
         adw::ComboRow::builder().title(tr(title)).model(&gtk::StringList::new(names)).selected(selected as u32).build()
     };
-    let theme = row("App mode", &[tr("Follow system"), "Fusion Dark", "Graphite", tr("Light"), "DSOpus"], current.theme);
+    let theme = row("App mode", &[tr("Follow system"), "Fusion Dark", "Graphite", tr("Light"), "DSOpus", "Claude"], current.theme);
     let accent = row("Accent Theme", &["Violet", "Mint", "Ocean", "Aurora"], current.accent);
     let accent_preview = adw::ActionRow::builder()
         .title(tr("Accent preview"))
-        .subtitle(["Violet", "Mint", "Ocean", "Aurora"][current.accent.min(3)])
+        .subtitle(if current.theme == CLAUDE_THEME { "Claude" } else { ["Violet", "Mint", "Ocean", "Aurora"][current.accent.min(3)] })
         .build();
     let swatch = gtk::Label::builder().label("●").css_classes(["accent-preview"]).build();
-    swatch.add_css_class(["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"][current.accent.min(3)]);
+    swatch.add_css_class(if current.theme == CLAUDE_THEME { "accent-claude" } else { ["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"][current.accent.min(3)] });
+    accent.set_sensitive(current.theme != CLAUDE_THEME);
     // Language names are written in their own language.
     let language = row("Language", &[tr("Follow system"), "Polski", "English"], current.language);
     language.set_subtitle(tr("Takes effect after restarting DSOpus"));
@@ -110,11 +112,12 @@ pub fn show(s: &App) {
             let new = Settings { theme: theme.selected() as usize, language: language.selected() as usize, accent: accent.selected() as usize };
             apply_theme(new.theme, new.accent, &app_window);
             let accents = ["Violet", "Mint", "Ocean", "Aurora"];
-            accent_preview.set_subtitle(accents[new.accent.min(3)]);
-            for class in ["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"] {
+            accent.set_sensitive(new.theme != CLAUDE_THEME);
+            accent_preview.set_subtitle(if new.theme == CLAUDE_THEME { "Claude" } else { accents[new.accent.min(3)] });
+            for class in ["accent-violet", "accent-mint", "accent-ocean", "accent-aurora", "accent-claude"] {
                 swatch.remove_css_class(class);
             }
-            swatch.add_css_class(["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"][new.accent.min(3)]);
+            swatch.add_css_class(if new.theme == CLAUDE_THEME { "accent-claude" } else { ["accent-violet", "accent-mint", "accent-ocean", "accent-aurora"][new.accent.min(3)] });
             if let (Err(e), Some(w)) = (save(new), settings_window.upgrade()) {
                 w.add_toast(adw::Toast::new(&tr("Save failed: {}").replace("{}", &e.to_string())));
             }
@@ -136,6 +139,8 @@ mod tests {
     fn settings_round_trip_and_default_to_system() {
         let s = Settings { theme: 2, language: 1, accent: 2 };
         assert_eq!(Settings::parse(&s.text()), s);
+        let claude = Settings { theme: CLAUDE_THEME, ..s };
+        assert_eq!(Settings::parse(&claude.text()), claude);
         assert_eq!(Settings::parse("theme neon\nnonsense"), Settings::default());
     }
 }

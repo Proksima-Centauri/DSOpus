@@ -214,6 +214,7 @@ fn append_text(chat: &Chat, delta: &str) {
     let mut stream = chat.stream.borrow_mut();
     let st = stream.get_or_insert_with(|| {
         let label = text_label(true);
+        label.add_css_class("altair-response");
         chat.log.append(&label);
         Stream { label, text: String::new() }
     });

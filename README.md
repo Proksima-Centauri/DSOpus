@@ -207,6 +207,68 @@ The source is organized into modules:
 | `watermark.rs` | Text watermark rendering |
 | `regression.rs` | Regression tests for image-processing workflows |
 
+## Rekonstrukcja 3D i Gaia
+
+### Eksport i podgląd w przeglądarce
+
+Po wygenerowaniu sceny otwórz **Przestrzeń 3D** i wybierz **Eksport GLB…**. Plik zawiera geometrię gwiazd, teksturę i warstwy objętości. Można go otworzyć w programie obsługującym glTF 2.0. Eksport korzysta ze skali fizycznej sceny przed normalizacją osi. Współrzędne są względne i jednolicie przeskalowane, a przelicznik parseków zapisano w `asset.extras.parsecsPerUnit`.
+
+Głębia jest przybliżona. Eksport wykorzystuje teksturowane warstwy, więc wygląd przezroczystości może się różnić między przeglądarkami modeli. Przy nieznanej odległości położenie panelu pozostaje umowne. Gwiazdy mają przybliżone rozmiary i kolory. Eksport nie zapisuje ustawień kamery ani dynamicznych efektów renderera.
+
+Sekcja **Podgląd 3D** na stronie wyświetla wyłącznie opublikowane sceny. Aby udostępnić model odwiedzającym, umieść plik w `website/models/` i dodaj wpis do `website/models/manifest.json`, na przykład:
+
+```json
+[
+  { "title": "NGC 281", "file": "ngc281.glb" }
+]
+```
+
+Podgląd oferuje obrót, tryb statku kosmicznego, ustawienia kamery, skalę, siatkę i przełączniki warstw. W trybie lotu kliknij widok i używaj myszy, WASD oraz Q/E. Kółko zmienia prędkość, a Shift przyspiesza lot. Stronę lokalnie można uruchomić poleceniem `python3 -m http.server` w katalogu projektu. Po zmianie kodu podglądu uruchom `npm ci --prefix website` i `npm run build --prefix website`. Gotowy pakiet jest zapisany w repozytorium.
+
+Sekcja **Przestrzeń 3D** znajduje się w kroku **Triki i efekty**. Do generowania potrzebne są otwarte zdjęcie, odpowiadająca mu warstwa starless (ze StarNet++ lub z pliku) oraz lokalny indeks SkyShot. Dialog pokazuje bieżącą czynność i liczbę ukończonych etapów. Pasek przedstawia postęp etapów, więc czas poszczególnych kroków może się znacznie różnić.
+
+### Dopasowanie gwiazd
+
+1. SkyShot wyznacza rozwiązanie astrometryczne WCS zdjęcia, czyli odwzorowanie współrzędnych nieba na piksele.
+2. Program pobiera źródła Gaia DR4 do jasności G = 15 dla pola powiększonego dwukrotnie. Pozycje katalogowe są rzutowane przez WCS i filtrowane do granic pola.
+3. Dla źródeł wewnątrz oryginalnego zdjęcia program szuka pobliskiego lokalnego maksimum jasności w obrazie użytym do rozwiązania WCS. Próg uwzględnia lokalne tło i szum. Następnie oblicza centroid ważony jasnością ponad tłem. Jedno maksimum może zostać przypisane tylko jednemu źródłu. Gdy nie ma odpowiedniego maksimum, pozostaje pozycja z WCS. Gwiazdy poza zdjęciem zachowują pozycje katalogowe.
+4. Odległość gwiazdy jest szacowana z paralaksy Gaia. Do sceny trafiają przestrzenne pozycje z użyteczną odległością. Dopasowanie centroidu zmienia pozycję obrazu gwiazdy, a nie współrzędne katalogowe ani paralaksę. Ruch własny jest przechowywany, ale nie jest propagowany do epoki zdjęcia. W gęstych polach i na rozmytych gwiazdach lokalne dopasowanie może być błędne.
+
+### Rekonstrukcja galaktyk
+
+W kreatorze przestrzeni 3D wybierz **Rodzaj obiektu → Galaktyka**. Podaj nazwę w SIMBAD lub odległość w parsekach. Przy pustej odległości program szuka opublikowanego pomiaru w SIMBAD. Gdy pomiaru brakuje, potrzebna jest odległość ręczna.
+
+W sekcji **Model galaktyki** można włączyć dopasowanie elipsy jasności zdjęcia starless. Program szacuje środek, nachylenie i kąt pozycyjny. Po wyłączeniu dopasowania można ustawić orientację ręcznie. Nachylenie 0° oznacza widok z góry, a 90° widok z boku. Kąt pozycyjny jest mierzony od północy ku wschodowi. Przełącznik strony bliższej odwraca nachylenie. Grubość dysku, udział zgrubienia i promień można regulować.
+
+Podczas obracania renderer pokazuje wykładniczy dysk i centralne zgrubienie. Kolory oraz widoczna struktura ramion pochodzą ze zdjęcia. Model jest przybliżeniem geometrycznym. Zdjęcie nie pozwala jednoznacznie ustalić strony bliższej, grubości ani kształtu niewidocznych struktur. Dopasowanie elipsy najlepiej działa dla galaktyk dyskowych z wyraźnym tłem. Galaktyki eliptyczne i oddziałujące wymagają ostrożnej interpretacji.
+
+Gwiazdy Gaia znajdujące się w polu pozostają obiektami pierwszego planu. Mapy pyłu Drogi Mlecznej są pomijane przy modelowaniu galaktyki. Rekonstrukcja nie odtwarza indywidualnych gwiazd ani rzeczywistych odległości wewnątrz galaktyki.
+
+### Dane przestrzenne mgławic
+
+Program wyszukuje mgławicę w SIMBAD według podanej nazwy lub w pobliżu środka zdjęcia. Sprawdza jej położenie w polu i pobiera opublikowane odległości wraz z informacją o źródle. Przy braku wiarygodnej odległości wyświetla panel podglądu bez fizycznego umiejscowienia mgławicy. WCS i odległość pozwalają wyznaczyć rozmiary płaszczyzny zdjęcia w parsekach.
+
+W kreatorze można też wpisać własną odległość w parsekach. Wartość ręczna ma pierwszeństwo przed SIMBAD i jest oznaczana jako podana przez użytkownika.
+
+W sekcji **Triki i efekty → Mapy pyłu 3D** można pobrać wybrane źródła. Pobieranie można anulować i wznowić. Program sprawdza sumę kontrolną przed instalacją. Pliki trafiają do katalogu danych użytkownika w `dsopus/dust`.
+
+| Źródło | Pokrycie i format |
+| --- | --- |
+| [Edenhofer i in.](https://doi.org/10.5281/zenodo.8187943) | Całe niebo do około 1,25 kpc, FITS, 3,25 GB |
+| [Edenhofer, wariant 2 kpc](https://doi.org/10.5281/zenodo.10658339) | Większy zasięg przy mniejszej ilości danych wejściowych, FITS, 4,12 GB |
+| [Leike, Glatzle i Enßlin](https://doi.org/10.5281/zenodo.3993082) | Lokalny prostopadłościan Galaktyki, siatka kartezjańska HDF5, 2,37 GB |
+| [Bayestar 2019](https://doi.org/10.7910/DVN/2EJ9TX) | Około 3/4 nieba, skumulowane poczerwienienie HDF5, około 0,73 GB z kopii akademickiej |
+| [DECaPS 3D](https://doi.org/10.7910/DVN/J9JCKO) | Południowa płaszczyzna Galaktyki, skumulowane poczerwienienie HDF5, około 8 GB |
+| [Wang i in. 2025, Gaia + LAMOST](https://arxiv.org/abs/2509.07640) | Model poczerwienienia w kierunkach całego nieba, FITS HEALPix RING, 0,42 GB pobierania i 1,06 GB po rozpakowaniu |
+
+Mapy HDF5 wymagają biblioteki uruchomieniowej HDF5 dostępnej w systemie. Pobranie DECaPS wymaga dostępu do Harvard Dataverse. Bayestar korzysta z [kopii Flatiron Institute](https://users.flatironinstitute.org/~apricewhelan/data/surveys/dustmaps/bayestar/).
+
+Tryb automatyczny sprawdza pobrane mapy, wybiera pierwszą z użytecznym pokryciem w kolejności Leike, Edenhofer, Edenhofer 2 kpc, DECaPS, Bayestar, Wang i podaje zakresy głębokości z pozostałych dostępnych źródeł. Można wybrać pojedyncze źródło. Mapy mają różne skale ekstynkcji, dlatego program nie uśrednia ich wartości. Dla Bayestar i DECaPS gęstość jest szacowana z przyrostu skumulowanego poczerwienienia w przedziale odległości. Mapa Wang udostępnia parametry profilu w każdym kierunku. Program oblicza pochodną profilu i pomija odległości przekraczające limit danego piksela. Pokrycie całego nieba nie oznacza jednakowej głębokości wiarygodnych danych.
+
+Przy generowaniu sceny program odczytuje średnią gęstość pyłu na siatce kierunków WCS i odległości wokół odległości SIMBAD. Wykorzystuje ją do modulacji przezroczystości warstw renderera. W statusie podaje zakres odległości obejmujący środkowe 80% całkowanej gęstości pyłu w badanym oknie. Różnica granic jest przybliżoną głębokością rozkładu pyłu w tym oknie. Próbkowanie kątowe używa najbliższego piksela HEALPix, a odległości są interpolowane liniowo. Wartości są normalizowane do wizualizacji.
+
+Mapy opisują pył międzygwiazdowy. Nie mierzą bezpośrednio głębokości gazu emitującego światło i mogą obejmować pył przed mgławicą lub za nią. Poza zakresem map lub przy braku danych program zachowuje dotychczasową wizualizację. Bez mapy używa przybliżonej głębokości renderowania.
+
 ## Notes and limitations
 
 - DSOpus is an astrophotography image-development tool; it is not a stacking application.

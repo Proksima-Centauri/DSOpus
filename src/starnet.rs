@@ -19,6 +19,17 @@ pub struct Panel {
     row: RefCell<Option<adw::ComboRow>>,
 }
 
+/// Return the original for astrometry and the current StarNet starless layer
+/// for the 3D image texture, including edits to the active layer.
+pub fn scene_layers(s: &App) -> Option<(Arc<Doc>, Arc<Doc>, PathBuf)> {
+    let layers = s.starnet.layers.borrow();
+    let layers = layers.as_ref()?;
+    let current = s.doc.borrow().clone()?;
+    let original = if layers.active == 0 { current.clone() } else { layers.docs[0].clone() };
+    let starless = if layers.active == 1 { current } else { layers.docs[1].clone() };
+    Some((original, starless, layers.paths[0].clone()))
+}
+
 fn config() -> PathBuf {
     glib::user_config_dir().join("dsopus-starnet")
 }
@@ -123,6 +134,8 @@ fn run(s: &App) {
             file_busy(&s, false);
             match result {
                 Ok((docs, paths)) => {
+                    s.scene_3d.borrow_mut().take();
+                    s.scene_3d_texture.borrow_mut().take();
                     let saved = tr("Saved {}").replace("{}", &format!("{}, {}", name(&paths[1]), name(&paths[2])));
                     *s.starnet.layers.borrow_mut() = Some(Layers { docs, paths, active: 0 });
                     if let Some(row) = s.starnet.row.borrow().clone() {

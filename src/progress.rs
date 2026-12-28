@@ -5,9 +5,69 @@ use gtk::glib;
 use std::{
     io::Read,
     process::{Command, ExitStatus, Stdio},
-    sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex},
+    sync::{atomic::{AtomicBool, AtomicUsize, Ordering}, Arc, Mutex},
     time::{Duration, Instant},
 };
+
+/// Stage-based progress for jobs whose individual operations have no reliable percentage.
+#[derive(Clone)]
+pub struct Stages {
+    current: Arc<AtomicUsize>,
+    total: usize,
+}
+
+impl Stages {
+    pub fn start(&self, index: usize) {
+        self.current.store(index.min(self.total), Ordering::Relaxed);
+    }
+
+    pub fn finish(&self) {
+        self.start(self.total);
+    }
+}
+
+/// Shows the current operation and the number of completed operations.
+pub fn open_stages(parent: &adw::ApplicationWindow, title: &str, names: &'static [&'static str]) -> Stages {
+    assert!(!names.is_empty());
+    let stages = Stages { current: Arc::new(AtomicUsize::new(0)), total: names.len() };
+    let body = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(10)
+        .margin_top(18).margin_bottom(18).margin_start(18).margin_end(18).build();
+    let rows: Vec<_> = names.iter().map(|name| {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        let marker = gtk::Label::new(Some("○"));
+        let label = gtk::Label::builder().label(tr(name)).xalign(0.0).wrap(true).build();
+        row.append(&marker);
+        row.append(&label);
+        body.append(&row);
+        (marker, label)
+    }).collect();
+    let bar = gtk::ProgressBar::builder().show_text(true).build();
+    body.append(&bar);
+    let view = adw::ToolbarView::new();
+    view.add_top_bar(&adw::HeaderBar::builder().show_end_title_buttons(false).show_start_title_buttons(false).build());
+    view.set_content(Some(&body));
+    let window = adw::Window::builder().title(title).transient_for(parent).modal(true)
+        .resizable(false).default_width(420).content(&view).build();
+    crate::theme::style_window(window.upcast_ref());
+    window.connect_close_request(|_| glib::Propagation::Stop);
+    let (state, w) = (stages.clone(), window.clone());
+    glib::timeout_add_local(Duration::from_millis(100), move || {
+        let current = state.current.load(Ordering::Relaxed);
+        if current >= state.total {
+            w.destroy();
+            return glib::ControlFlow::Break;
+        }
+        for (i, (marker, label)) in rows.iter().enumerate() {
+            marker.set_label(if i < current { "✓" } else if i == current { "▶" } else { "○" });
+            label.set_sensitive(i <= current);
+        }
+        bar.set_fraction(current as f64 / state.total as f64);
+        bar.set_text(Some(&format!("{current}/{}", state.total)));
+        glib::ControlFlow::Continue
+    });
+    window.present();
+    stages
+}
 
 #[derive(Default)]
 struct Shared {
@@ -30,6 +90,12 @@ impl Drop for Finish {
 }
 
 impl Monitor {
+    pub fn set_fraction(&self, fraction: f64) {
+        if let Ok(mut value) = self.0.fraction.lock() {
+            *value = Some(fraction.clamp(0.0, 1.0));
+        }
+    }
+
     pub fn finish_on_drop(&self) -> Finish {
         Finish(self.clone())
     }
