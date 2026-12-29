@@ -739,19 +739,20 @@ impl GpuRenderer {
             ranges[axis] = (first, DEPTH_STEPS * ALONG_STEPS * 6, SIDE_LAYERS);
         }
         // Keep the original surface available for a sharp, continuous near-front view.
-        // It is composited over the volume near the observation direction,
-        // including when a dust map supplies the depth distribution.
+        // It is composited over the volume only for the display-only depth model.
         let image_range = (vertices.len() as u32, mesh.len() as u32);
-        vertices.extend(mesh.iter().map(|(p, uv)| NebulaVertex {
-            position: p.map(|x| x as f32), uv: *uv, opacity: 1.0, axis: -2.0, depth_offset: 0.0,
-        }));
+        if dust.is_none() {
+            vertices.extend(mesh.iter().map(|(p, uv)| NebulaVertex {
+                position: p.map(|x| x as f32), uv: *uv, opacity: 1.0, axis: -2.0, depth_offset: 0.0,
+            }));
+        }
         self.nebula_vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("soft nebula volume slices"), contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.nebula_count = mesh.len() as u32;
         self.volume = Some(VolumeGeometry { center, axes, ranges,
-            image_range: Some(image_range) });
+            image_range: dust.is_none().then_some(image_range) });
     }
     pub fn set_artificial_depth(&mut self, enabled: bool) {
         self.artificial_depth = enabled;
@@ -1400,18 +1401,13 @@ mod tests {
         let flat = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
         renderer.configure_volume(&mesh,Some(0.65));
         let orbit = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
-        let dust = crate::dust_map::DustVolume::test_uniform();
-        renderer.configure_volume_with_dust(&mesh, Some(0.65), Some(&dust));
-        let dust_orbit = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
-        for frame in [&orbit, &dust_orbit] {
-            for y in 20..76 { for x in 20..76 {
-                let i = (y*96+x)*4;
-                for c in 0..3 {
-                    assert!((flat[i+c] as i16 - frame[i+c] as i16).abs() <= 2,
-                        "detail changed at ({x}, {y})");
-                }
-            }}
-        }
+        for y in 20..76 { for x in 20..76 {
+            let i = (y*96+x)*4;
+            for c in 0..3 {
+                assert!((flat[i+c] as i16 - orbit[i+c] as i16).abs() <= 2,
+                    "detail changed at ({x}, {y})");
+            }
+        }}
     }
 
     #[test]

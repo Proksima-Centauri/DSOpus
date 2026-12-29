@@ -911,17 +911,17 @@ fn generate_scene(
                 match crate::dust_map::sample_source(source, &solution, distance, height) {
                     Ok(volume) => {
                         let [lo, hi] = volume.dust_percentiles_pc;
-                        if plane.dust_volume.is_none() {
+                        if plane.dust_catalogs.is_empty() {
                             nebula_status.push_str(&format!(" · {} · 80% pyłu {:.1}–{:.1} pc (głębokość {:.1} pc)", source.name(), lo, hi, hi-lo));
-                            plane.dust_volume = Some(volume);
                         } else {
                             comparisons.push(format!("{} {:.1}–{:.1} pc", source.name(), lo, hi));
                         }
+                        plane.dust_catalogs.push(crate::scene3d::DustCatalogVolume { source, volume });
                     }
                     Err(e) => errors.push(format!("{}: {e}", source.name())),
                 }
             }
-            if plane.dust_volume.is_none() && !errors.is_empty() {
+            if plane.dust_catalogs.is_empty() && !errors.is_empty() {
                 nebula_status.push_str(&format!(" · {}", errors.join("; ")));
             }
             if !comparisons.is_empty() {
@@ -963,6 +963,7 @@ fn gpu_for(
     w: u32,
     h: u32,
     normalized: bool,
+    dust_source: Option<crate::dust_map::Source>,
 ) -> Result<(GpuRenderer, PreparedScene), String> {
     let data = prepare_scene(scene, normalized).map_err(|e| e.to_string())?;
     let (processed, _) = background::prepare(w, h, rgba);
@@ -988,9 +989,11 @@ fn gpu_for(
         n.depth.as_ref().zip(n.height_pc).map(|(depth, height)| depth.thickness_pc / height)
     });
     let nebula = scene.nebulae().next();
-    let dust = nebula.and_then(|n| n.dust_volume.as_ref());
-    let dust_ratio = nebula.and_then(|n| n.dust_volume.as_ref().zip(n.height_pc))
-        .map(|(d, h)| (d.far_pc - d.near_pc) / h);
+    let dust = nebula.and_then(|n| n.dust_catalogs.iter()
+        .find(|catalog| Some(catalog.source) == dust_source))
+        .map(|catalog| &catalog.volume);
+    let dust_ratio = nebula.and_then(|n| n.height_pc.zip(dust))
+        .map(|(h, d)| (d.far_pc - d.near_pc) / h);
     if let Some(geometry) = nebula.and_then(|n| n.galaxy_model) {
         gpu.configure_galaxy(w as f64 / h as f64, geometry);
     } else {
@@ -1018,7 +1021,9 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
     if w == 0 || h == 0 || rgba.len() != w as usize * h as usize * 4 {
         return Err("The source image texture is invalid.".into());
     }
-    let (gpu, data) = gpu_for(scene, rgba, original, w, h, false)?;
+    let default_dust_source = scene.nebulae().next()
+        .and_then(|n| n.dust_catalogs.first().map(|catalog| catalog.source));
+    let (gpu, data) = gpu_for(scene, rgba, original, w, h, false, default_dust_source)?;
     let window = gtk::Window::builder()
         .title("DSOpus · Przestrzeń 3D")
         .transient_for(parent)
@@ -1076,6 +1081,11 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
         controls.append(&gtk::Label::new(Some(name)));
         controls.append(&widget);
     }
+    let dust_catalogs_button = gtk::MenuButton::builder()
+        .label("Katalogi głębi")
+        .tooltip_text("Wybierz jedną mapę pyłu lub wyłącz mapy pyłu.")
+        .build();
+    controls.append(&dust_catalogs_button);
     let close = gtk::Button::with_label("Close");
     let export = gtk::Button::with_label("Eksport GLB…");
     export.set_tooltip_text(Some("Zapisz model 3D z teksturą i gwiazdami w jednym pliku."));
@@ -1112,6 +1122,35 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
     let scene = Rc::new(scene.clone());
     let rgba = Rc::new(rgba.to_vec());
     let original = Rc::new(original.to_vec());
+    let dust_selection = Rc::new(Cell::new(default_dust_source));
+    let dust_popover = gtk::Popover::new();
+    let dust_list = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    dust_list.set_margin_top(8);
+    dust_list.set_margin_bottom(8);
+    dust_list.set_margin_start(10);
+    dust_list.set_margin_end(10);
+    dust_list.append(&gtk::Label::builder()
+        .label("Wybierz najwyżej jedną mapę. Odznacz ją, aby wyłączyć mapy pyłu.")
+        .wrap(true)
+        .xalign(0.0)
+        .build());
+    let available_dust: Vec<_> = scene.nebulae().next()
+        .map(|n| n.dust_catalogs.iter().map(|catalog| catalog.source).collect())
+        .unwrap_or_default();
+    let mut dust_buttons = Vec::new();
+    for source in available_dust {
+        let button = gtk::CheckButton::with_label(source.name());
+        button.set_active(default_dust_source == Some(source));
+        dust_list.append(&button);
+        dust_buttons.push((source, button));
+    }
+    if dust_buttons.is_empty() {
+        dust_list.append(&gtk::Label::builder().label("Brak dostępnych map pyłu.").xalign(0.0).build());
+        dust_catalogs_button.set_sensitive(false);
+    }
+    dust_popover.set_child(Some(&dust_list));
+    dust_catalogs_button.set_popover(Some(&dust_popover));
+    let export_dust_selection = dust_selection.clone();
     let export_scene = scene.clone();
     let export_texture = rgba.clone();
     let export_parent = window.clone();
@@ -1129,12 +1168,18 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
         dialog.set_filters(Some(&filters));
         let scene = export_scene.clone();
         let texture = export_texture.clone();
+        let dust_source = export_dust_selection.get();
         let button = button.clone();
         let status = export_status.clone();
         dialog.save(Some(&export_parent), gio::Cancellable::NONE, move |result| {
             let Some(mut path) = result.ok().and_then(|f| f.path()) else { return };
             if path.extension().is_none() { path.set_extension("glb"); }
-            let scene = (*scene).clone();
+            let mut scene = (*scene).clone();
+            for object in &mut scene.objects {
+                if let SceneObject::Nebula(nebula) = object {
+                    nebula.dust_catalogs.retain(|catalog| Some(catalog.source) == dust_source);
+                }
+            }
             let texture = (*texture).clone();
             button.set_sensitive(false);
             status.set_text("Zapisywanie modelu GLB…");
@@ -1223,9 +1268,12 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
     let radius_mode = radius.clone();
     let observer_mode = observer.clone();
     let depth_mode = depth_switch.clone();
+    let dust_mode = dust_selection.clone();
     mode.connect_selected_notify(move |m| {
         let normalized = m.selected() == 1;
-        let Ok((new_gpu, new_data)) = gpu_for(&scene_mode, &texture_mode, &original_mode, w, h, normalized) else {
+        let Ok((new_gpu, new_data)) = gpu_for(
+            &scene_mode, &texture_mode, &original_mode, w, h, normalized, dust_mode.get(),
+        ) else {
             return;
         };
         let mut new_gpu = new_gpu;
@@ -1240,6 +1288,56 @@ pub fn open_window<P: gtk::prelude::IsA<gtk::Window>>(
         }
         area_mode.queue_draw();
     });
+    let dust_guard = Rc::new(Cell::new(false));
+    let dust_buttons_ref: Vec<_> = dust_buttons.iter()
+        .map(|(source, button)| (*source, button.clone())).collect();
+    for (source, button) in dust_buttons {
+        let other_buttons = dust_buttons_ref.clone();
+        let guard = dust_guard.clone();
+        let selection = dust_selection.clone();
+        let source_scene = scene.clone();
+        let source_texture = rgba.clone();
+        let source_original = original.clone();
+        let source_gpu = gpu.clone();
+        let source_camera = camera.clone();
+        let source_radius = radius.clone();
+        let source_observer = observer.clone();
+        let source_observation = observation.clone();
+        let source_navigation = navigation.clone();
+        let source_area = area.clone();
+        let source_depth = depth_switch.clone();
+        let source_mode = mode.clone();
+        let source_status = status.clone();
+        button.connect_toggled(move |button| {
+            if guard.get() { return; }
+            guard.set(true);
+            let selected = button.is_active().then_some(source);
+            if selected.is_some() {
+                for (other_source, other_button) in &other_buttons {
+                    if *other_source != source { other_button.set_active(false); }
+                }
+            }
+            guard.set(false);
+            let normalized = source_mode.selected() == 1;
+            let (mut new_gpu, new_data) = match gpu_for(
+                &source_scene, &source_texture, &source_original, w, h, normalized, selected,
+            ) {
+                Ok(result) => result,
+                Err(error) => { source_status.set_text(&error); return; }
+            };
+            new_gpu.set_artificial_depth(source_depth.is_active());
+            selection.set(selected);
+            *source_gpu.borrow_mut() = new_gpu;
+            source_radius.set(if new_data.front.is_some() { 1.6 } else { new_data.camera_radius });
+            source_observer.set(new_data.observer_position);
+            source_observation.set(observation_camera(&new_data));
+            *source_camera.borrow_mut() = source_observation.get();
+            if source_navigation.selected() == 1 {
+                source_camera.borrow_mut().enter_flight();
+            }
+            source_area.queue_draw();
+        });
+    }
     let depth_gpu = gpu.clone();
     let depth_area = area.clone();
     depth_switch.connect_active_notify(move |s| {

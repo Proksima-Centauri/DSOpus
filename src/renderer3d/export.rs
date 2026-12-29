@@ -255,7 +255,7 @@ pub fn glb(
             return Err("Nieprawidłowa geometria obrazu.".into());
         }
         let normal = normal.map(|x| x / nlen);
-        let dust = nebula.and_then(|n| n.dust_volume.as_ref());
+        let dust = nebula.and_then(|n| n.dust_catalogs.first().map(|catalog| &catalog.volume));
         let thickness = dust
             .map(|d| d.far_pc - d.near_pc)
             .or_else(|| nebula.and_then(|n| n.depth.as_ref().map(|d| d.thickness_pc)))

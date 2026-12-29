@@ -138,13 +138,18 @@ pub struct NebulaDepth {
     pub source: String,
 }
 #[derive(Clone, Debug)]
+pub struct DustCatalogVolume {
+    pub source: crate::dust_map::Source,
+    pub volume: crate::dust_map::DustVolume,
+}
+#[derive(Clone, Debug)]
 pub struct NebulaPlane {
     pub id: String,
     pub center_ra_dec: crate::astronomy::CelestialCoordinates,
     pub distance: DistanceEstimate,
     pub depth: Option<NebulaDepth>,
-    /// Optional dust-density proxy sampled from the Edenhofer map.
-    pub dust_volume: Option<crate::dust_map::DustVolume>,
+    /// Dust-density proxy volumes retained so the viewer can switch catalogs.
+    pub dust_catalogs: Vec<DustCatalogVolume>,
     /// Optional illustrative galaxy geometry for the image texture.
     pub galaxy_model: Option<crate::galaxy_model::DiskGeometry>,
     pub placement: NebulaPlacementStatus,
@@ -204,7 +209,7 @@ impl NebulaPlane {
                 center_ra_dec: center,
                 distance,
                 depth: None,
-                dust_volume: None,
+                dust_catalogs: Vec::new(),
                 galaxy_model: None,
                 placement: NebulaPlacementStatus::UnresolvedDistance,
                 center_position_pc: None,
@@ -241,7 +246,7 @@ impl NebulaPlane {
             center_ra_dec: center,
             distance,
             depth: None,
-            dust_volume: None,
+            dust_catalogs: Vec::new(),
             galaxy_model: None,
             placement: NebulaPlacementStatus::Placed,
             center_position_pc: Some(center_position_pc),
@@ -275,7 +280,7 @@ impl NebulaPlane {
         };
         let mut plane = Self::from_solution(self.id.clone(), distance, &solution)?;
         plane.depth = self.depth.clone();
-        plane.dust_volume = self.dust_volume.clone();
+        plane.dust_catalogs = self.dust_catalogs.clone();
         plane.galaxy_model = self.galaxy_model;
         Ok(plane)
     }
