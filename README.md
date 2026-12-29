@@ -6,8 +6,6 @@
 
 **DSOpus** is a desktop image-processing application for astrophotography, built with **Rust**, **GTK4** and **libadwaita**. It provides a guided workflow for preparing astronomical images, correcting gradients and noise, developing tonal and colour data, working with stars and masks, and exporting the result.
 
-> This README describes the functionality visible in the supplied source files. Build dependencies and packaging details should be checked against the project's `Cargo.toml` and distribution files.
-
 ## Features
 
 ### Image loading and export
@@ -24,15 +22,16 @@
 
 ### Guided processing workflow
 
-The interface organizes the workflow into seven steps:
+The interface organizes image development into eight steps:
 
-1. **Open & Crop** – open an image, auto-crop, crop manually, rotate and correct optical distortion.
+1. **Open & Crop** – open an image, debayer raw colour frames, crop and rotate.
 2. **Background Extraction** – remove background gradients using the built-in tool or GraXpert.
 3. **Denoising** – reduce luminance and colour noise using the built-in wavelet denoiser or GraXpert; repair hot, cold and dead pixels and cosmic-ray trails with the repair brush.
 4. **Stretch** – apply automatic stretch, Levels and Curves.
-5. **Camera FITS** – adjust exposure, contrast, highlights, shadows, whites, blacks, temperature, tint, vibrance, saturation, texture, clarity and dehaze, and mix eight colour ranges with the Color Mixer.
-6. **Star Processing** – remove colour fringes, reduce star halos and adjust detected stars.
-7. **Save** – add a text watermark and export the image.
+5. **Camera FITS** – adjust light and colour, texture, clarity and dehaze, and mix eight colour ranges with the Color Mixer.
+6. **Star Processing** – correct colour fringes, reduce halos, adjust stars and correct optical distortion.
+7. **Tricks and Effects** – build an interactive 3D scene from an image, catalogue stars and optional dust maps; use the other available effect tools.
+8. **Save** – add a text watermark and export the image.
 
 ### Image development
 
@@ -153,7 +152,7 @@ The GraXpert executable must be located/configured from the application. The bui
 
 ## Building
 
-DSOpus is a Rust application. Build it from the project directory with Cargo:
+Install the Rust toolchain, a C compiler and `pkg-config`. The GTK4 and libadwaita development libraries are required; package names vary by operating system. Then build from the project directory with Cargo:
 
 ```bash
 cargo build --release
@@ -165,13 +164,11 @@ Run the development build with:
 cargo run
 ```
 
-The application uses GTK4 and libadwaita. On Linux, install the development packages for GTK4 and libadwaita, along with the Rust toolchain, before building. The "Open with" integration additionally uses `update-desktop-database` (package `desktop-file-utils`) at run time, if present.
-
-The exact system package names vary by distribution. Consult the project's Cargo manifest and your distribution's GTK/libadwaita development-package documentation if the build reports missing system libraries.
+The "Open with" integration additionally uses `update-desktop-database` from `desktop-file-utils` at run time when available. The release workflow documents the platform-specific GTK and libadwaita build setup.
 
 ## Release builds
 
-Pushing a version tag beginning with `v` (for example, `v0.2.0`) starts GitHub Actions builds for Intel macOS, Apple Silicon macOS, Windows x64 and Linux x64. Once all four builds finish, the workflow creates or updates the GitHub Release for that tag and attaches the packaged builds. macOS and Linux packages contain the application binary and README; those systems need GTK4 and libadwaita installed to run it. The Windows ZIP includes the GTK runtime files.
+Pushing a version tag beginning with `v` (for example, `v0.2.0`) starts GitHub Actions builds for Intel macOS, Apple Silicon macOS, Windows x64 and Linux x64. Once all four builds finish, the workflow creates or updates the GitHub Release for that tag and attaches the packaged builds. macOS and Linux archives contain the application binary and README. Those systems need GTK4 and libadwaita installed to run it. The Windows ZIP includes GTK runtime files.
 
 ## Running tests
 
@@ -185,89 +182,37 @@ The regression tests exercise processing through application-level load, preview
 
 ## Project structure
 
-The source is organized into modules:
+The application is a Rust crate. The main modules include:
 
 | Module | Responsibility |
 | --- | --- |
-| `main.rs` | Application entry point, application state, image view, rendering, file opening (dialog and "Open with") and top-level wiring |
-| `processing.rs` | Core RGB image representation, preview scaling, stretch and base processing |
-| `io.rs` | FITS and standard image loading and saving |
-| `steps.rs` | Seven-step workflow and processing controls, including the Color Mixer controls |
-| `develop.rs` | Levels, Curves, Develop pipeline (including the Color Mixer), geometry operations and GraXpert bridge |
-| `background.rs` | Built-in background extraction and basic colour calibration |
-| `denoise.rs` | Built-in starlet wavelet denoising |
-| `hotpixel.rs` | Repair brush: defect detection, directional interpolation and the brush tool |
-| `optics.rs` | Star halo and optical-shape corrections |
-| `local.rs` | Texture, Clarity and Dehaze |
-| `mask.rs` | Mask definitions, rendering, refinement and cache |
-| `maskui.rs` | Mask editor and on-image mask interaction |
-| `panel.rs` | Right-side widget dock, statistics and panel state |
-| `ui.rs` | GTK/libadwaita UI helpers, histogram drawing, slider track colours and shared widgets |
-| `i18n.rs` | Interface language selection and the Polish translation table |
-| `watermark.rs` | Text watermark rendering |
-| `regression.rs` | Regression tests for image-processing workflows |
+| `main.rs`, `steps.rs` | GTK application, eight-step workflow and top-level wiring |
+| `processing.rs`, `io.rs`, `fitshdr.rs`, `debayer.rs` | Image representation, preview, FITS and standard image I/O, metadata and debayering |
+| `develop.rs`, `stretch_*.rs`, `mtf_estimator.rs`, `asinh_estimator.rs` | Develop pipeline, tone controls and stretch estimation |
+| `background.rs`, `denoise.rs`, `hotpixel.rs`, `optics.rs`, `local*.rs` | Background extraction, denoising, repair brush, optical corrections and local contrast |
+| `mask.rs`, `maskui.rs`, `panel.rs`, `ui.rs` | Masks, editing panels and shared interface components |
+| `renderer3d/`, `scene3d.rs`, `astronomy.rs`, `gaia.rs`, `dust_*.rs` | 3D scene generation, rendering, catalogue matching and dust-map support |
+| `altair*.rs`, `starnet.rs`, `model_download.rs` | External model and tool integrations |
+| `i18n.rs`, `settings.rs`, `watermark.rs` | Translations, settings and watermarking |
 
-## Rekonstrukcja 3D i Gaia
+The static site and its Three.js model viewer are in `index.html` and `website/`.
 
-### Eksport i podgląd w przeglądarce
+## 3D scenes and website viewer
 
-Po wygenerowaniu sceny otwórz **Przestrzeń 3D** i wybierz **Eksport GLB…**. Plik zawiera geometrię gwiazd, teksturę i warstwy objętości. Można go otworzyć w programie obsługującym glTF 2.0. Eksport korzysta ze skali fizycznej sceny przed normalizacją osi. Współrzędne są względne i jednolicie przeskalowane, a przelicznik parseków zapisano w `asset.extras.parsecsPerUnit`.
+The **Tricks and Effects** step includes a 3D scene workflow. It can use an image, a matching starless image, an astrometric WCS solution and Gaia catalogue sources to build a scene. Nebula scenes can use published distance information from SIMBAD or a distance supplied by the user. Galaxy scenes use an illustrative geometry model; inferred depth and structure remain approximate.
 
-Głębia jest przybliżona. Eksport wykorzystuje teksturowane warstwy, więc wygląd przezroczystości może się różnić między przeglądarkami modeli. Przy nieznanej odległości położenie panelu pozostaje umowne. Gwiazdy mają przybliżone rozmiary i kolory. Eksport nie zapisuje ustawień kamery ani dynamicznych efektów renderera.
+Scenes can be exported as GLB for glTF 2.0 viewers. Exported coordinates use a uniform physical scale before axis normalization, with the parsec conversion stored in `asset.extras.parsecsPerUnit`. The repository website can display published scenes: put a GLB in `website/models/` and add its title and filename to `website/models/manifest.json`. The viewer supports orbit and flight navigation, camera settings, scale, grid and layer toggles.
 
-Sekcja **Podgląd 3D** na stronie wyświetla wyłącznie opublikowane sceny. Aby udostępnić model odwiedzającym, umieść plik w `website/models/` i dodaj wpis do `website/models/manifest.json`, na przykład:
+Optional 3D dust maps can be downloaded from within the app and stored under the user data directory at `dsopus/dust`. Supported sources include Edenhofer, Leike, Bayestar, DECaPS and Wang maps. Some map formats require the HDF5 runtime library; map coverage and depth vary by source. Dust maps are a visualization aid and do not directly measure the depth of emitting gas.
 
-```json
-[
-  { "title": "NGC 281", "file": "ngc281.glb" }
-]
+Build the website viewer bundle after changing its source with:
+
+```bash
+npm ci --prefix website
+npm run build --prefix website
 ```
 
-Podgląd oferuje obrót, tryb statku kosmicznego, ustawienia kamery, skalę, siatkę i przełączniki warstw. W trybie lotu kliknij widok i używaj myszy, WASD oraz Q/E. Kółko zmienia prędkość, a Shift przyspiesza lot. Stronę lokalnie można uruchomić poleceniem `python3 -m http.server` w katalogu projektu. Po zmianie kodu podglądu uruchom `npm ci --prefix website` i `npm run build --prefix website`. Gotowy pakiet jest zapisany w repozytorium.
-
-Sekcja **Przestrzeń 3D** znajduje się w kroku **Triki i efekty**. Do generowania potrzebne są otwarte zdjęcie, odpowiadająca mu warstwa starless (ze StarNet++ lub z pliku) oraz lokalny indeks SkyShot. Dialog pokazuje bieżącą czynność i liczbę ukończonych etapów. Pasek przedstawia postęp etapów, więc czas poszczególnych kroków może się znacznie różnić.
-
-### Dopasowanie gwiazd
-
-1. SkyShot wyznacza rozwiązanie astrometryczne WCS zdjęcia, czyli odwzorowanie współrzędnych nieba na piksele.
-2. Program pobiera źródła Gaia DR4 do jasności G = 15 dla pola powiększonego dwukrotnie. Pozycje katalogowe są rzutowane przez WCS i filtrowane do granic pola.
-3. Dla źródeł wewnątrz oryginalnego zdjęcia program szuka pobliskiego lokalnego maksimum jasności w obrazie użytym do rozwiązania WCS. Próg uwzględnia lokalne tło i szum. Następnie oblicza centroid ważony jasnością ponad tłem. Jedno maksimum może zostać przypisane tylko jednemu źródłu. Gdy nie ma odpowiedniego maksimum, pozostaje pozycja z WCS. Gwiazdy poza zdjęciem zachowują pozycje katalogowe.
-4. Odległość gwiazdy jest szacowana z paralaksy Gaia. Do sceny trafiają przestrzenne pozycje z użyteczną odległością. Dopasowanie centroidu zmienia pozycję obrazu gwiazdy, a nie współrzędne katalogowe ani paralaksę. Ruch własny jest przechowywany, ale nie jest propagowany do epoki zdjęcia. W gęstych polach i na rozmytych gwiazdach lokalne dopasowanie może być błędne.
-
-### Rekonstrukcja galaktyk
-
-W kreatorze przestrzeni 3D wybierz **Rodzaj obiektu → Galaktyka**. Podaj nazwę w SIMBAD lub odległość w parsekach. Przy pustej odległości program szuka opublikowanego pomiaru w SIMBAD. Gdy pomiaru brakuje, potrzebna jest odległość ręczna.
-
-W sekcji **Model galaktyki** można włączyć dopasowanie elipsy jasności zdjęcia starless. Program szacuje środek, nachylenie i kąt pozycyjny. Po wyłączeniu dopasowania można ustawić orientację ręcznie. Nachylenie 0° oznacza widok z góry, a 90° widok z boku. Kąt pozycyjny jest mierzony od północy ku wschodowi. Przełącznik strony bliższej odwraca nachylenie. Grubość dysku, udział zgrubienia i promień można regulować.
-
-Podczas obracania renderer pokazuje wykładniczy dysk i centralne zgrubienie. Kolory oraz widoczna struktura ramion pochodzą ze zdjęcia. Model jest przybliżeniem geometrycznym. Zdjęcie nie pozwala jednoznacznie ustalić strony bliższej, grubości ani kształtu niewidocznych struktur. Dopasowanie elipsy najlepiej działa dla galaktyk dyskowych z wyraźnym tłem. Galaktyki eliptyczne i oddziałujące wymagają ostrożnej interpretacji.
-
-Gwiazdy Gaia znajdujące się w polu pozostają obiektami pierwszego planu. Mapy pyłu Drogi Mlecznej są pomijane przy modelowaniu galaktyki. Rekonstrukcja nie odtwarza indywidualnych gwiazd ani rzeczywistych odległości wewnątrz galaktyki.
-
-### Dane przestrzenne mgławic
-
-Program wyszukuje mgławicę w SIMBAD według podanej nazwy lub w pobliżu środka zdjęcia. Sprawdza jej położenie w polu i pobiera opublikowane odległości wraz z informacją o źródle. Przy braku wiarygodnej odległości wyświetla panel podglądu bez fizycznego umiejscowienia mgławicy. WCS i odległość pozwalają wyznaczyć rozmiary płaszczyzny zdjęcia w parsekach.
-
-W kreatorze można też wpisać własną odległość w parsekach. Wartość ręczna ma pierwszeństwo przed SIMBAD i jest oznaczana jako podana przez użytkownika.
-
-W sekcji **Triki i efekty → Mapy pyłu 3D** można pobrać wybrane źródła. Pobieranie można anulować i wznowić. Program sprawdza sumę kontrolną przed instalacją. Pliki trafiają do katalogu danych użytkownika w `dsopus/dust`.
-
-| Źródło | Pokrycie i format |
-| --- | --- |
-| [Edenhofer i in.](https://doi.org/10.5281/zenodo.8187943) | Całe niebo do około 1,25 kpc, FITS, 3,25 GB |
-| [Edenhofer, wariant 2 kpc](https://doi.org/10.5281/zenodo.10658339) | Większy zasięg przy mniejszej ilości danych wejściowych, FITS, 4,12 GB |
-| [Leike, Glatzle i Enßlin](https://doi.org/10.5281/zenodo.3993082) | Lokalny prostopadłościan Galaktyki, siatka kartezjańska HDF5, 2,37 GB |
-| [Bayestar 2019](https://doi.org/10.7910/DVN/2EJ9TX) | Około 3/4 nieba, skumulowane poczerwienienie HDF5, około 0,73 GB z kopii akademickiej |
-| [DECaPS 3D](https://doi.org/10.7910/DVN/J9JCKO) | Południowa płaszczyzna Galaktyki, skumulowane poczerwienienie HDF5, około 8 GB |
-| [Wang i in. 2025, Gaia + LAMOST](https://arxiv.org/abs/2509.07640) | Model poczerwienienia w kierunkach całego nieba, FITS HEALPix RING, 0,42 GB pobierania i 1,06 GB po rozpakowaniu |
-
-Mapy HDF5 wymagają biblioteki uruchomieniowej HDF5 dostępnej w systemie. Pobranie DECaPS wymaga dostępu do Harvard Dataverse. Bayestar korzysta z [kopii Flatiron Institute](https://users.flatironinstitute.org/~apricewhelan/data/surveys/dustmaps/bayestar/).
-
-Tryb automatyczny sprawdza pobrane mapy, wybiera pierwszą z użytecznym pokryciem w kolejności Leike, Edenhofer, Edenhofer 2 kpc, DECaPS, Bayestar, Wang i podaje zakresy głębokości z pozostałych dostępnych źródeł. Można wybrać pojedyncze źródło. Mapy mają różne skale ekstynkcji, dlatego program nie uśrednia ich wartości. Dla Bayestar i DECaPS gęstość jest szacowana z przyrostu skumulowanego poczerwienienia w przedziale odległości. Mapa Wang udostępnia parametry profilu w każdym kierunku. Program oblicza pochodną profilu i pomija odległości przekraczające limit danego piksela. Pokrycie całego nieba nie oznacza jednakowej głębokości wiarygodnych danych.
-
-Przy generowaniu sceny program odczytuje średnią gęstość pyłu na siatce kierunków WCS i odległości wokół odległości SIMBAD. Wykorzystuje ją do modulacji przezroczystości warstw renderera. W statusie podaje zakres odległości obejmujący środkowe 80% całkowanej gęstości pyłu w badanym oknie. Różnica granic jest przybliżoną głębokością rozkładu pyłu w tym oknie. Próbkowanie kątowe używa najbliższego piksela HEALPix, a odległości są interpolowane liniowo. Wartości są normalizowane do wizualizacji.
-
-Mapy opisują pył międzygwiazdowy. Nie mierzą bezpośrednio głębokości gazu emitującego światło i mogą obejmować pył przed mgławicą lub za nią. Poza zakresem map lub przy braku danych program zachowuje dotychczasową wizualizację. Bez mapy używa przybliżonej głębokości renderowania.
+GitHub Pages deploys the repository on pushes to `main`.
 
 ## Notes and limitations
 
