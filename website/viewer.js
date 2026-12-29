@@ -17,7 +17,7 @@ function updateMessage() {
 new MutationObserver(updateMessage).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
 function announce(key) { message = key; updateMessage(); }
 
-let renderer, world, camera, orbit, root, volumeGroup, grid;
+let renderer, world, camera, orbit, root, volumeGroup, grid, imageSurface;
 let stars = [], volumes = [], radius = 1, baseBounds, normal = new THREE.Vector3(0,0,1);
 let imageUp = new THREE.Vector3(0,1,0), observer = null, speed = 1, loadId = 0;
 const clock = new THREE.Clock(), keys = new Set(), loader = new GLTFLoader();
@@ -67,7 +67,7 @@ function disposeObject(object) {
 function clearScene() {
   if (root) { world.remove(root); disposeObject(root); root = null; }
   if (grid) { world.remove(grid); grid.geometry.dispose(); grid.material.dispose(); grid = null; }
-  stars = []; volumes = []; observer = null;
+  stars = []; volumes = []; observer = null; imageSurface = null;
 }
 function nodeName(o) {
   let name = '';
@@ -99,6 +99,29 @@ function imageOrientation(mesh) {
   }
   return null;
 }
+// DSOpus exports each catalogue star as eight triangles. Keep its position
+// and relative brightness while limiting its display size near the image.
+function sizeCatalogueStars(imageRadius) {
+  for (const mesh of stars) {
+    const position = mesh.geometry?.attributes.position;
+    if (!mesh.isMesh || !position || mesh.geometry.index || position.count % 24) continue;
+    const center = new THREE.Vector3(), point = new THREE.Vector3();
+    for (let first = 0; first < position.count; first += 24) {
+      center.set(0,0,0);
+      for (let j = 0; j < 24; j++) center.add(point.fromBufferAttribute(position,first+j));
+      center.multiplyScalar(1/24);
+      let r = 0;
+      for (let j = 0; j < 24; j++) r = Math.max(r, point.fromBufferAttribute(position,first+j).distanceTo(center));
+      const factor = Math.min(1, imageRadius * 0.0015 / Math.max(r, 1e-20));
+      for (let j = 0; j < 24; j++) {
+        point.fromBufferAttribute(position,first+j).sub(center).multiplyScalar(factor).add(center);
+        position.setXYZ(first+j,point.x,point.y,point.z);
+      }
+    }
+    position.needsUpdate = true;
+    mesh.geometry.computeBoundingBox(); mesh.geometry.computeBoundingSphere();
+  }
+}
 function install(gltf) {
   clearScene();
   root = new THREE.Group();
@@ -120,7 +143,29 @@ function install(gltf) {
   // Preserve world transforms while moving image meshes into the depth group.
   for (const mesh of volumes) volumeGroup.attach(mesh);
   root.updateMatrixWorld(true);
-  baseBounds = new THREE.Box3().setFromObject(root);
+  // Catalogue stars can span thousands of parsecs while the image occupies
+  // a tiny part of that range. Frame the image, keeping stars at true scale.
+  baseBounds = new THREE.Box3();
+  for (const mesh of volumes) baseBounds.expandByObject(mesh);
+  if (baseBounds.isEmpty()) baseBounds.setFromObject(root);
+  if (gltf.parser.json.asset?.generator === 'DSOpus') {
+    sizeCatalogueStars(baseBounds.getSize(new THREE.Vector3()).length() * 0.5);
+    // The exported dust weights can be zero across the observed nebula.
+    // Retain a sharp image surface for views close to the observation axis.
+    const layers = volumes.filter(o => o.isMesh && /image[ _-]*volume/i.test(nodeName(o)));
+    if (layers.length) {
+      const layer = layers[Math.floor(layers.length / 2)];
+      imageSurface = layer.clone();
+      imageSurface.geometry = layer.geometry.clone();
+      imageSurface.geometry.deleteAttribute('color');
+      imageSurface.material = layer.material.clone();
+      imageSurface.material.vertexColors = false;
+      imageSurface.material.transparent = true;
+      imageSurface.material.depthWrite = false;
+      imageSurface.renderOrder = 50;
+      volumeGroup.add(imageSurface);
+    }
+  }
   if (baseBounds.isEmpty()) { disposeObject(root); root = null; throw Error('Empty model'); }
   const obs = gltf.parser.json.asset?.extras?.observerPosition;
   observer = Array.isArray(obs) && obs.length === 3 ? new THREE.Vector3(...obs) : null;
@@ -154,13 +199,15 @@ function applyScale() {
   }
   root.position.copy(center).multiply(root.scale).negate();
   root.updateMatrixWorld(true);
-  const bounds = new THREE.Box3().setFromObject(root);
+  const bounds = baseBounds.clone().applyMatrix4(root.matrixWorld);
   radius = Math.max(bounds.getSize(new THREE.Vector3()).length()*0.5, 1e-7);
-  camera.near = Math.max(radius*0.00001, 1e-10);
+  camera.near = Math.max(radius*0.01, 1e-10);
   camera.far = Math.max(radius*10000, 1);
   camera.updateProjectionMatrix();
   if (grid) { world.remove(grid); grid.geometry.dispose(); grid.material.dispose(); }
   grid = new THREE.GridHelper(radius*2, 20, 0x777eb0, 0x444b69);
+  const imageNormal = normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(root.matrixWorld));
+  grid.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0), imageNormal);
   grid.visible = $('showGrid').checked; world.add(grid);
   setPreset(0);
 }
@@ -169,13 +216,16 @@ function directionInWorld(v) {
 }
 function setPreset(which) {
   if (!root) return;
-  const front = directionInWorld(normal);
+  // Normals transform by the inverse transpose under cube normalization.
+  const front = normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(root.matrixWorld));
   const up = directionInWorld(imageUp);
+  up.addScaledVector(front, -up.dot(front)).normalize();
   const side = new THREE.Vector3().crossVectors(up,front).normalize();
   const dirs = [front,front,front.clone().negate(),side.clone().negate(),side,up,up.clone().negate(),front];
   const dir = dirs[which] || front;
   camera.up.copy((which === 5 || which === 6) ? front.clone().multiplyScalar(which === 5 ? -1 : 1) : up);
-  camera.position.copy(dir).multiplyScalar(radius*2.7);
+  const fitDistance = radius * 1.9 / Math.min(1, camera.aspect);
+  camera.position.copy(dir).multiplyScalar(fitDistance);
   if (which === 7 && observer) camera.position.copy(observer).applyMatrix4(root.matrixWorld);
   if (camera.position.lengthSq() < 1e-20) camera.position.copy(front).multiplyScalar(radius*2.7);
   camera.far = Math.max(radius*10000, camera.position.length()*4, 1);
@@ -193,6 +243,16 @@ function visibility() {
 }
 function frame() {
   const dt = Math.min(clock.getDelta(), 0.05);
+  if (root && imageSurface) {
+    const n = normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(root.matrixWorld));
+    camera.getWorldDirection(forward);
+    const angle = Math.acos(THREE.MathUtils.clamp(Math.abs(forward.dot(n)), 0, 1));
+    const t = THREE.MathUtils.clamp((angle - 8*Math.PI/180) / (32*Math.PI/180), 0, 1);
+    const blend = nav.selectedIndex === 1 ? 0 : 1 - t*t*(3-2*t);
+    imageSurface.visible = $('showVolume').checked && blend > 0.001;
+    imageSurface.material.opacity = blend;
+    for (const layer of volumes) layer.visible = $('showVolume').checked && blend < 0.999;
+  }
   if (root && nav.selectedIndex === 1) {
     camera.getWorldDirection(forward);
     right.crossVectors(forward,camera.up).normalize();
