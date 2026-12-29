@@ -49,7 +49,7 @@ use i18n::tr;
 use gtk::{cairo, gio, glib};
 use processing::{process, Img, Params, Stretch};
 use rayon::prelude::*;
-use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex}};
+use std::{cell::{Cell, RefCell}, path::PathBuf, rc::Rc, sync::{atomic::{AtomicU64, Ordering}, Arc, Mutex, OnceLock}};
 use watermark::Watermark;
 
 const APP_ID: &str = "io.github.dsopus";
@@ -140,8 +140,9 @@ struct Doc {
     /// Auto-stretch curves: [unlinked, linked].
     stretch: [Stretch; 2],
     star: (f64, f64),
-    /// Noise of [full, proxy], for Local Contrast.
-    noise: [local_contrast::Noise; 2],
+    /// Noise of [full, proxy] for Local Contrast, measured when first needed. A changed image
+    /// is a new `Doc`, so this never goes stale.
+    noise: [OnceLock<local_contrast::Noise>; 2],
 }
 
 fn to_view(img: &Img, st: Stretch, ch: Channel) -> Vec<u8> {
@@ -191,9 +192,7 @@ fn make_doc(full: Img, meta: io::Meta) -> Doc {
     let star = ((i % full.w) as f64, (i / full.w) as f64);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let measured = local_contrast::Noise::measure(&full);
-    let noise = [measured, if factor > 1 { local_contrast::Noise::measure(&proxy) } else { measured }];
-    Doc { id, full, proxy, factor, meta, stretch, star, noise }
+    Doc { id, full, proxy, factor, meta, stretch, star, noise: Default::default() }
 }
 
 /// A new working image after a local touch-up. The auto-stretch curves are kept, so that
@@ -209,7 +208,12 @@ fn load_doc(path: &std::path::Path) -> Result<Doc, String> {
 /// Pipeline: stretch and correction (steps 4–5), then star processing (step 6).
 /// `img` is the full image or the proxy of `d` (by `factor`), or a part of one of them.
 fn render(img: &Img, key: &Key, st: Stretch, factor: usize, masks: &Views, d: &Doc) -> Img {
-    let scene = Scene { factor, sample: &d.proxy, noise: Some(&d.noise[(factor > 1) as usize]) };
+    let contrast = !key.2 && key.5.local_contrast.is_some_and(|p| p.is_active());
+    let noise = contrast.then(|| {
+        let (cache, whole) = if factor > 1 { (&d.noise[1], &d.proxy) } else { (&d.noise[0], &d.full) };
+        cache.get_or_init(|| local_contrast::Noise::measure(whole))
+    });
+    let scene = Scene { factor, sample: &d.proxy, noise };
     if key.2 {
         return develop(img, st, &Dev::default(), &Views::default(), scene);
     }
@@ -396,6 +400,10 @@ struct State {
     input_hist: RefCell<Box<Hist>>,
     levels: gtk::DrawingArea,
     curves: gtk::DrawingArea,
+    /// Star inspector: latest request, the one on screen, and whether one is being rendered.
+    crop_request: Cell<u64>,
+    crop_shown: Cell<u64>,
+    crop_busy: Cell<bool>,
     channel: Cell<Channel>,
     star: Cell<(f64, f64)>,
     pan: Cell<(f64, f64)>,
@@ -640,7 +648,7 @@ fn crop_margin(key: &Key) -> usize {
 }
 
 /// Full-resolution before/after crop around the selected star.
-fn update_crop(s: &State) {
+fn update_crop(s: &App) {
     let Some((key, st, d)) = current(s) else { return };
     let (sx, sy) = s.star.get();
     let x0 = (sx as usize).saturating_sub(CROP / 2).min(d.full.w.saturating_sub(CROP));
@@ -654,13 +662,44 @@ fn update_crop(s: &State) {
         let Some(m) = mask::peek(&s.bank.borrow(), &mask_source(&d, false, &key, st), &s.cache) else { return };
         Some(m)
     };
-    let views = masks.as_ref().map(|m| m.views(mx, my)).unwrap_or_default();
-    let area = d.full.crop(mx, my, CROP + 2 * m, CROP + 2 * m);
-    let after = render(&area, &key, st, 1, &views, &d).crop(x0 - mx, y0 - my, CROP, CROP);
-    let scene = Scene { factor: 1, sample: &d.proxy, noise: None };
-    let before = develop(&d.full.crop(x0, y0, CROP, CROP), st, &Dev::default(), &Views::default(), scene);
-    let make = |i: &Img| ui::surface(i.w, i.h, to_view(i, Stretch::default(), key.1));
-    *s.crop.borrow_mut() = make(&before).zip(make(&after)).map(|(b, a)| (b, a, x0, y0));
+    let doc = d.clone();
+    let job = move || {
+        let views = masks.as_ref().map(|m| m.views(mx, my)).unwrap_or_default();
+        let area = d.full.crop(mx, my, CROP + 2 * m, CROP + 2 * m);
+        let after = render(&area, &key, st, 1, &views, &d).crop(x0 - mx, y0 - my, CROP, CROP);
+        let scene = Scene { factor: 1, sample: &d.proxy, noise: None };
+        let before = develop(&d.full.crop(x0, y0, CROP, CROP), st, &Dev::default(), &Views::default(), scene);
+        let view = |i: &Img| (i.w, i.h, to_view(i, Stretch::default(), key.1));
+        [view(&before), view(&after)]
+    };
+    let request = s.crop_request.get() + 1;
+    s.crop_request.set(request);
+    // Local Contrast needs a wide margin and takes too long for the UI thread.
+    if key.2 || !key.5.local_contrast.is_some_and(|p| p.is_active()) {
+        return show_crop(s, request, job(), x0, y0);
+    }
+    // One job at a time; requests made meanwhile are served by one more afterwards.
+    if s.crop_busy.replace(true) {
+        return;
+    }
+    let s = s.clone();
+    ui::background(job, move |views| {
+        s.crop_busy.set(false);
+        // Not for a replaced image, nor over a picture of a later request.
+        if s.doc.borrow().as_ref().is_some_and(|x| Arc::ptr_eq(x, &doc)) && request > s.crop_shown.get() {
+            show_crop(&s, request, views, x0, y0);
+        }
+        if s.crop_request.get() != request {
+            update_crop(&s);
+        }
+    });
+}
+
+/// Puts the before and after pictures of `request` into the star inspector.
+fn show_crop(s: &State, request: u64, [before, after]: [(usize, usize, Vec<u8>); 2], x0: usize, y0: usize) {
+    let surface = |(w, h, data): (usize, usize, Vec<u8>)| ui::surface(w, h, data);
+    *s.crop.borrow_mut() = surface(before).zip(surface(after)).map(|(b, a)| (b, a, x0, y0));
+    s.crop_shown.set(request);
     s.preview.queue_draw();
 }
 
@@ -1152,6 +1191,7 @@ fn build(app: &adw::Application) {
         hist: RefCell::new(Box::new([[0; 256]; 3])), input_hist: RefCell::new(Box::new([[0; 256]; 3])),
         levels: gtk::DrawingArea::builder().content_height(150).content_width(272).build(),
         curves: gtk::DrawingArea::builder().content_height(260).content_width(272).build(),
+        crop_request: Default::default(), crop_shown: Default::default(), crop_busy: Default::default(),
         channel: Cell::new(Channel::Rgb),
         star: Default::default(), pan: Default::default(), split: Cell::new(0.5),
         sent: Default::default(), rendering: Default::default(), controls: Default::default(),
