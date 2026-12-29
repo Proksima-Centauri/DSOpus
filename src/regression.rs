@@ -3,7 +3,7 @@
 use crate::{
     analyzer::{self, Options},
     bake_stretch, crop_margin, develop::{develop, Dev, Scene},
-    export_image, hotpixel::{self, Stroke}, io, load_doc, local, make_doc, mask,
+    export_image, hotpixel::{self, Stroke}, io, load_doc, local, local_contrast, make_doc, mask,
     processing::{Img, Params, Stretch},
     preview_frame, render, retouched, steps, watermark::{self, Watermark},
     Channel, Doc, Key, PROXY,
@@ -58,7 +58,7 @@ fn export(d: &Doc, dev: Dev, wm: &Watermark) -> Img {
 }
 
 fn develop_whole(i: &Img, dev: &Dev) -> Img {
-    develop(i, Stretch::default(), dev, &Default::default(), Scene { factor: 1, sample: i })
+    develop(i, Stretch::default(), dev, &Default::default(), Scene { factor: 1, sample: i, noise: None })
 }
 
 fn mean_diff(a: &Img, b: &Img) -> f32 {
@@ -115,7 +115,7 @@ fn a_mask_limits_each_effect_to_its_area() {
     for (slot, dev) in EFFECTS {
         let mut masks: [Option<mask::View>; mask::SLOTS] = Default::default();
         masks[slot] = Some(mask::View { data: &left, stride: 200, x0: 0, y0: 0 });
-        let out = develop(&source, Stretch::default(), &dev(1.0), &masks, Scene { factor: 1, sample: &source });
+        let out = develop(&source, Stretch::default(), &dev(1.0), &masks, Scene { factor: 1, sample: &source, noise: None });
         let changed = |right: bool| (0..source.px.len()).filter(|i| (i % 200 >= 100) == right)
             .filter(|&i| (out.px[i][1] - source.px[i][1]).abs() > 1e-4).count();
         assert!(changed(false) > 100, "{}", mask::SLOT_NAMES[slot]);
@@ -176,7 +176,7 @@ fn star_inspector_matches_the_full_render() {
     let (x0, y0, size) = (300, 200, 96);
     let m = crop_margin(&k);
     let area = d.full.crop(x0 - m, y0 - m, size + 2 * m, size + 2 * m);
-    let part = render(&area, &k, Stretch::default(), 1, &Default::default(), &d.proxy).crop(m, m, size, size);
+    let part = render(&area, &k, Stretch::default(), 1, &Default::default(), &d).crop(m, m, size, size);
     let whole = full.crop(x0, y0, size, size);
     let worst = part.px.iter().zip(&whole.px).map(|(a, b)| (a[1] - b[1]).abs()).fold(0.0, f32::max);
     assert!(worst < 1e-3, "{worst}");
@@ -188,12 +188,65 @@ fn preview_agrees_with_the_saved_file() {
     assert_eq!(d.factor, 2);
     for (slot, dev) in EFFECTS {
         let dev = dev(0.8);
-        let preview = render(&d.proxy, &key(dev), Stretch::default(), d.factor, &Default::default(), &d.proxy);
+        let preview = render(&d.proxy, &key(dev), Stretch::default(), d.factor, &Default::default(), &d);
         let saved = export(&d, dev, &Watermark::default()).downscale(d.factor);
         let effect = mean_diff(&d.proxy, &preview);
         let error = mean_diff(&saved, &preview);
         assert!(error < 0.5 * effect, "{}: error {error}, effect {effect}", mask::SLOT_NAMES[slot]);
     }
+}
+
+// ------------------------------------------------------------------------- local contrast
+
+fn contrast(p: local_contrast::Params) -> Dev {
+    Dev { local_contrast: Some(p), ..Default::default() }
+}
+
+#[test]
+fn local_contrast_reaches_the_file_and_zero_amount_does_not() {
+    let d = doc(&sky(320, 240));
+    let neutral = export(&d, Dev::default(), &Watermark::default());
+    let off = local_contrast::Params { amount: 0.0, ..Default::default() };
+    assert_eq!(export(&d, contrast(off), &Watermark::default()).px, neutral.px);
+    let on = local_contrast::Params { amount: 1.0, ..Default::default() };
+    let out = export(&d, contrast(on), &Watermark::default());
+    assert!(mean_diff(&neutral, &out) > 0.001, "{}", mean_diff(&neutral, &out));
+    assert!(out.px.iter().flatten().all(|v| (0.0..=1.0).contains(v)));
+}
+
+#[test]
+fn local_contrast_follows_its_mask() {
+    let source = sky(200, 120);
+    let left: Vec<u8> = (0..200 * 120).map(|i| if i % 200 < 100 { 255 } else { 0 }).collect();
+    let mut masks: [Option<mask::View>; mask::SLOTS] = Default::default();
+    masks[mask::LOCAL_CONTRAST] = Some(mask::View { data: &left, stride: 200, x0: 0, y0: 0 });
+    let dev = contrast(local_contrast::Params { amount: 1.0, ..Default::default() });
+    let out = develop(&source, Stretch::default(), &dev, &masks, Scene { factor: 1, sample: &source, noise: None });
+    let changed = |right: bool| (0..source.px.len()).filter(|i| (i % 200 >= 100) == right)
+        .filter(|&i| (out.px[i][1] - source.px[i][1]).abs() > 1e-4).count();
+    assert!(changed(false) > 100);
+    assert_eq!(changed(true), 0);
+}
+
+#[test]
+fn local_contrast_star_inspector_and_preview_match_the_export() {
+    let dev = contrast(local_contrast::Params { amount: 1.0, large: 0.5, ..Default::default() });
+    let d = doc(&sky(1000, 900));
+    let k = key(dev);
+    let full = export(&d, dev, &Watermark::default());
+    let (x0, y0, size) = (450, 420, 96);
+    let m = crop_margin(&k);
+    let area = d.full.crop(x0 - m, y0 - m, size + 2 * m, size + 2 * m);
+    let part = render(&area, &k, Stretch::default(), 1, &Default::default(), &d).crop(m, m, size, size);
+    let whole = full.crop(x0, y0, size, size);
+    let worst = part.px.iter().zip(&whole.px).map(|(a, b)| (a[1] - b[1]).abs()).fold(0.0, f32::max);
+    assert!(worst < 1e-3, "{worst}");
+
+    let d = doc(&sky(PROXY * 2, 600));
+    let preview = render(&d.proxy, &k, Stretch::default(), d.factor, &Default::default(), &d);
+    let saved = export(&d, dev, &Watermark::default()).downscale(d.factor);
+    let (effect, error) = (mean_diff(&d.proxy, &preview), mean_diff(&saved, &preview));
+    assert!(error < 0.5 * effect, "error {error}, effect {effect}");
 }
 
 // ------------------------------------------------------------------------- stretching

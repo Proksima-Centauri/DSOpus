@@ -1,5 +1,5 @@
 //! Left panel: processing steps 1–5 and 7.
-use crate::{apply_auto_stretch, background, debayer, denoise, hotpixel, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, progress, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
+use crate::{apply_auto_stretch, background, debayer, denoise, hotpixel, local_contrast, optics, develop::{self, Curve, Dev, Tone, MAX_POINTS}, edit, io, mask, maskui, processing::Img, progress, refresh, save, quick_save, ui, watermark::Watermark, App, Doc};
 use crate::i18n::tr;
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -412,6 +412,9 @@ pub struct DevControls {
     /// Hue, saturation, luminance sliders of the colour mixer, eight colours each, in this order.
     mixer: Vec<ui::Slider>,
     mixer_on: gtk::Switch,
+    /// In the order of `LOCAL_SLIDERS`.
+    local: Vec<ui::Slider>,
+    local_on: gtk::Switch,
 }
 
 impl DevControls {
@@ -432,8 +435,15 @@ impl DevControls {
                 mixer[i % 8][i / 8] = slider.get(0.0).round() as f32 / 100.0;
             }
         }
+        let local_contrast = self.local_on.is_active().then(|| {
+            let v = |i: usize| self.local[i].get(0.0).round() as f32 / 100.0;
+            local_contrast::Params {
+                amount: v(0), fine: v(1), medium: v(2), large: v(3),
+                noise_protection: v(4), star_protection: v(5), detail_threshold: v(6),
+            }
+        });
         Dev {
-            mixer, tone, exposure: v(0), contrast: v(1), highlights: v(2), shadows: v(3),
+            local_contrast, mixer, tone, exposure: v(0), contrast: v(1), highlights: v(2), shadows: v(3),
             whites: v(4), blacks: v(5), temp: v(6), tint: v(7), vibrance: v(8), saturation: v(9),
             texture: v(mask::TEXTURE), clarity: v(mask::CLARITY), dehaze: v(mask::DEHAZE),
         }
@@ -472,6 +482,35 @@ fn color_mixer(page: &gtk::Box, s: &App) -> (Vec<ui::Slider>, gtk::Switch) {
     stack.set_visible_child_name("Hue");
     body.append(&tabs_with_mask(tabs, s, mask::MIXER));
     body.append(&stack);
+    (sliders, on)
+}
+
+/// Title, maximum and default (percent), in the order `DevControls::get` reads them.
+const LOCAL_SLIDERS: [(&str, f64, f64); 7] = [
+    ("Amount", 200.0, 50.0), ("Fine", 200.0, 50.0), ("Medium", 200.0, 50.0), ("Large", 200.0, 0.0),
+    ("Noise Protection", 100.0, 50.0), ("Star Protection", 100.0, 50.0), ("Detail Threshold", 100.0, 20.0),
+];
+
+/// Multiscale Local Contrast, switched off until asked for.
+fn local_contrast_group(page: &gtk::Box, s: &App) -> (Vec<ui::Slider>, gtk::Switch) {
+    let (g, body, on) = ui::group_toggle(page, "Local Contrast");
+    g.set_description(Some(tr("Multiscale contrast that protects stars and noise.")));
+    on.set_active(false);
+    let st = s.clone();
+    on.connect_active_notify(move |_| refresh(&st));
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    head.set_halign(gtk::Align::End);
+    head.append(&maskui::slot_button(s, mask::LOCAL_CONTRAST));
+    body.append(&head);
+    let group = adw::PreferencesGroup::new();
+    let sliders = LOCAL_SLIDERS
+        .iter()
+        .map(|&(name, max, default)| {
+            let st = s.clone();
+            ui::slider_with(&group, name, (0.0, max, default), 0, false, move || refresh(&st))
+        })
+        .collect();
+    body.append(&group);
     (sliders, on)
 }
 
@@ -580,6 +619,7 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     }
 
     let (mixer, mixer_on) = color_mixer(&pages[4], s);
+    let (local, local_on) = local_contrast_group(&pages[4], s);
 
     // 7. Save
     watermark_group(&pages[7], s);
@@ -588,5 +628,5 @@ pub fn build(s: &App, pages: &[gtk::Box]) -> (DevControls, gtk::DropDown) {
     pages[7].append(&format);
     button(&pages[7], "Quick Save", s, quick_save);
     button(&pages[7], "Save As…", s, save);
-    (DevControls { sliders, tone, levels_on, curves_on, mixer, mixer_on }, format)
+    (DevControls { sliders, tone, levels_on, curves_on, mixer, mixer_on, local, local_on }, format)
 }

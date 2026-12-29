@@ -114,6 +114,7 @@ struct VolumeGeometry {
     center: [f64; 3],
     axes: [[f64; 3]; 3],
     ranges: [(u32, u32, u32); 3], // first vertex, vertices per slice, slice count
+    image_range: Option<(u32, u32)>,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -629,7 +630,7 @@ impl GpuRenderer {
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.volume = Some(VolumeGeometry { center: [0.0; 3],
-            axes: [[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]], ranges });
+            axes: [[1.0,0.0,0.0],[0.0,1.0,0.0],[0.0,0.0,1.0]], ranges, image_range: None });
         self.dust_volume = true; // Keep physical model thickness fixed during orbit.
     }
 
@@ -737,12 +738,21 @@ impl GpuRenderer {
             }
             ranges[axis] = (first, DEPTH_STEPS * ALONG_STEPS * 6, SIDE_LAYERS);
         }
+        // Keep the original surface available for a sharp, continuous near-front view.
+        // It is composited over the volume only for the display-only depth model.
+        let image_range = (vertices.len() as u32, mesh.len() as u32);
+        if dust.is_none() {
+            vertices.extend(mesh.iter().map(|(p, uv)| NebulaVertex {
+                position: p.map(|x| x as f32), uv: *uv, opacity: 1.0, axis: -2.0, depth_offset: 0.0,
+            }));
+        }
         self.nebula_vertices = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("soft nebula volume slices"), contents: bytemuck::cast_slice(&vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.nebula_count = mesh.len() as u32;
-        self.volume = Some(VolumeGeometry { center, axes, ranges });
+        self.volume = Some(VolumeGeometry { center, axes, ranges,
+            image_range: dust.is_none().then_some(image_range) });
     }
     pub fn set_artificial_depth(&mut self, enabled: bool) {
         self.artificial_depth = enabled;
@@ -949,6 +959,18 @@ impl GpuRenderer {
         let cosine = facing[0].abs() / length;
         let sin2 = (1.0 - cosine * cosine).clamp(0.0, 1.0);
         volume_weights[3] = if camera.flight || self.dust_volume { 1.0 } else { (0.025 + 0.975 * sin2 * sin2) as f32 };
+        // The observed image is best constrained along its normal. Fade its
+        // sharp surface into the inferred volume as the viewing angle grows.
+        let image_blend = self.volume.as_ref().filter(|v| v.image_range.is_some())
+            .filter(|_| self.front.is_some() && !camera.flight && !self.dust_volume)
+            .map(|v| {
+                let forward = camera.basis().2;
+                let cosine = (forward.x * v.axes[0][0] + forward.y * v.axes[0][1]
+                    + forward.z * v.axes[0][2]).abs().clamp(0.0, 1.0);
+                let angle = cosine.acos().to_degrees();
+                let t = ((angle - 8.0) / 32.0).clamp(0.0, 1.0);
+                (1.0 - t*t*(3.0 - 2.0*t)) as f32
+            }).unwrap_or(0.0);
         self.queue.write_buffer(
             &self.uniform_buffer,
             0,
@@ -959,7 +981,7 @@ impl GpuRenderer {
                     let aspect = width as f64 / height as f64;
                     let zoom = if camera.front { camera.front_zoom } else if camera.flight { 1.0 } else { 4.0 / camera.distance };
                     (0.9 * (aspect / f.aspect).min(1.0) * zoom) as f32
-                }).unwrap_or(1.0), 0.0],
+                }).unwrap_or(1.0), image_blend],
                 sky: self.sky.rgba,
                 sky_noise: self.sky.noise,
                 volume_weights,
@@ -1042,6 +1064,11 @@ impl GpuRenderer {
                                 let layer = if facing[axis] >= 0.0 { k } else { layers - 1 - k };
                                 let start = first + layer * stride;
                                 pass.draw(start..start + stride, 0..1);
+                            }
+                        }
+                        if image_blend > 0.0 {
+                            if let Some((first, count)) = volume.image_range {
+                                pass.draw(first..first + count, 0..1);
                             }
                         }
                     } else {
@@ -1348,6 +1375,39 @@ mod tests {
         camera.yaw = std::f64::consts::FRAC_PI_2;
         let side = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
         assert!(side.chunks_exact(4).filter(|p| p[2] > 80 && p[2] > p[0]).count() > 15);
+    }
+
+    #[test]
+    fn small_orbit_preserves_observed_image_detail() {
+        let _gpu = GPU_TEST_LOCK.lock().unwrap();
+        let mesh = vec![
+            ([-1.0,1.0,0.0],[0.0,0.0]), ([1.0,1.0,0.0],[1.0,0.0]),
+            ([1.0,-1.0,0.0],[1.0,1.0]), ([-1.0,1.0,0.0],[0.0,0.0]),
+            ([1.0,-1.0,0.0],[1.0,1.0]), ([-1.0,-1.0,0.0],[0.0,1.0]),
+        ];
+        let pixels: Vec<u8> = (0..64*64).flat_map(|i| {
+            if (i % 64 / 3 + i / 64 / 3) % 2 == 0 { [180,70,50,255] }
+            else { [40,20,15,255] }
+        }).collect();
+        let mut renderer = match GpuRenderer::new(96,96,&[],&[],&[],Some((64,64,&pixels,&mesh)),
+            [[-1.0;3],[1.0;3]]) {
+            Ok(r) => r, Err(RendererError::NoAdapter) => return,
+            Err(e) => panic!("GPU renderer initialization failed: {e}"),
+        };
+        let front = super::super::FrontGeometry { stars: vec![], mesh: mesh.clone(), aspect: 1.0 };
+        renderer.configure_display(Some(&front), &[], &[], Default::default(), false);
+        let mut camera = Camera::new(super::super::camera::Vec3::ZERO,4.0,0.1,100.0);
+        camera.yaw = 0.12;
+        let flat = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
+        renderer.configure_volume(&mesh,Some(0.65));
+        let orbit = renderer.render(&camera,RenderSettings::default(),96,96).unwrap();
+        for y in 20..76 { for x in 20..76 {
+            let i = (y*96+x)*4;
+            for c in 0..3 {
+                assert!((flat[i+c] as i16 - orbit[i+c] as i16).abs() <= 2,
+                    "detail changed at ({x}, {y})");
+            }
+        }}
     }
 
     #[test]

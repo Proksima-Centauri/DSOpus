@@ -90,8 +90,9 @@ struct NebulaOut { @builtin(position) clip:vec4<f32>, @location(0) uv:vec2<f32>,
         density = smoothstep(sky, max(limit, sky + 0.001), dot(color.rgb, lum));
     }
     let alpha = smoothstep(0.0, feather, edge) * color.a * opacity * density;
-    if (alpha < 0.001) { discard; }
-    return vec4<f32>(color.rgb, alpha);
+    let image_alpha = select(alpha, alpha * camera._padding.y, v.axis == -2.0);
+    if (image_alpha < 0.001) { discard; }
+    return vec4<f32>(color.rgb, image_alpha);
 }
 
 struct LineIn { @location(0) pos:vec3<f32>, @location(1) color:vec4<f32> };

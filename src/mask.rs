@@ -19,11 +19,11 @@ use std::{
 };
 
 /// Adjustment slots that can carry a mask: the thirteen Develop sliders, then Levels, Curves,
-/// Color Mixer.
-pub const SLOTS: usize = 16;
+/// Color Mixer, Local Contrast.
+pub const SLOTS: usize = 17;
 pub const SLOT_NAMES: [&str; SLOTS] = [
     "Exposure", "Contrast", "Highlights", "Shadows", "Whites", "Blacks", "Temperature", "Tint", "Vibrance",
-    "Saturation", "Texture", "Clarity", "Dehaze", "Levels", "Curves", "Color Mixer",
+    "Saturation", "Texture", "Clarity", "Dehaze", "Levels", "Curves", "Color Mixer", "Local Contrast",
 ];
 pub const TEXTURE: usize = 10;
 pub const CLARITY: usize = 11;
@@ -31,6 +31,7 @@ pub const DEHAZE: usize = 12;
 pub const LEVELS: usize = 13;
 pub const CURVES: usize = 14;
 pub const MIXER: usize = 15;
+pub const LOCAL_CONTRAST: usize = 16;
 
 pub type MaskId = u32;
 

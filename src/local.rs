@@ -46,7 +46,7 @@ fn soft(d: f32, limit: f32) -> f32 {
 }
 
 /// Slot weight of pixel `i` of a `w` wide image: 1 without a mask.
-fn weight(mask: &Option<View>, i: usize, w: usize) -> f32 {
+pub(crate) fn weight(mask: &Option<View>, i: usize, w: usize) -> f32 {
     mask.map_or(1.0, |m| m.data[(m.y0 + i / w) * m.stride + m.x0 + i % w] as f32 / 255.0)
 }
 

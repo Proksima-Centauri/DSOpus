@@ -22,6 +22,7 @@ mod hotpixel;
 mod i18n;
 mod io;
 mod local;
+mod local_contrast;
 mod mask;
 mod maskui;
 mod models;
@@ -139,6 +140,8 @@ struct Doc {
     /// Auto-stretch curves: [unlinked, linked].
     stretch: [Stretch; 2],
     star: (f64, f64),
+    /// Noise of [full, proxy], for Local Contrast.
+    noise: [local_contrast::Noise; 2],
 }
 
 fn to_view(img: &Img, st: Stretch, ch: Channel) -> Vec<u8> {
@@ -188,7 +191,9 @@ fn make_doc(full: Img, meta: io::Meta) -> Doc {
     let star = ((i % full.w) as f64, (i / full.w) as f64);
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    Doc { id, full, proxy, factor, meta, stretch, star }
+    let measured = local_contrast::Noise::measure(&full);
+    let noise = [measured, if factor > 1 { local_contrast::Noise::measure(&proxy) } else { measured }];
+    Doc { id, full, proxy, factor, meta, stretch, star, noise }
 }
 
 /// A new working image after a local touch-up. The auto-stretch curves are kept, so that
@@ -202,9 +207,9 @@ fn load_doc(path: &std::path::Path) -> Result<Doc, String> {
 }
 
 /// Pipeline: stretch and correction (steps 4–5), then star processing (step 6).
-/// `sample` is the whole image, `img` possibly only a part of it.
-fn render(img: &Img, key: &Key, st: Stretch, factor: usize, masks: &Views, sample: &Img) -> Img {
-    let scene = Scene { factor, sample };
+/// `img` is the full image or the proxy of `d` (by `factor`), or a part of one of them.
+fn render(img: &Img, key: &Key, st: Stretch, factor: usize, masks: &Views, d: &Doc) -> Img {
+    let scene = Scene { factor, sample: &d.proxy, noise: Some(&d.noise[(factor > 1) as usize]) };
     if key.2 {
         return develop(img, st, &Dev::default(), &Views::default(), scene);
     }
@@ -223,7 +228,7 @@ fn render_doc(d: &Doc, proxy: bool, key: &Key, st: Stretch, bank: &mask::Bank, c
     let src = mask_source(d, proxy, key, st);
     let masks = (!key.2).then(|| mask::resolve(bank, &src, cache));
     let views = masks.as_ref().map(|m| m.views(0, 0)).unwrap_or_default();
-    render(src.img, key, st, src.factor, &views, &d.proxy)
+    render(src.img, key, st, src.factor, &views, d)
 }
 
 /// What gets saved: the full-resolution render with the watermark on top.
@@ -305,7 +310,7 @@ fn edit_then(s: &App, job: impl FnOnce(&Doc) -> Result<Img, String> + Send + 'st
 /// The toolbar's auto-stretch written into the pixels: the same curve through the same
 /// `develop` step the display uses, with no other adjustment.
 fn bake_stretch(d: &Doc, linked: bool) -> Img {
-    let scene = Scene { factor: 1, sample: &d.proxy };
+    let scene = Scene { factor: 1, sample: &d.proxy, noise: None };
     develop(&d.full, d.stretch[linked as usize], &Dev::default(), &Views::default(), scene)
 }
 
@@ -631,6 +636,7 @@ fn clip_warning(data: &mut [u8], img: &Img, ch: Channel) {
 /// come out the same as on the full image.
 fn crop_margin(key: &Key) -> usize {
     28 + key.0.grow as usize + key.0.erode as usize + local::margin(key.5.texture, key.5.clarity)
+        + key.5.local_contrast.map_or(0, |p| local_contrast::margin(&p, 1))
 }
 
 /// Full-resolution before/after crop around the selected star.
@@ -650,8 +656,8 @@ fn update_crop(s: &State) {
     };
     let views = masks.as_ref().map(|m| m.views(mx, my)).unwrap_or_default();
     let area = d.full.crop(mx, my, CROP + 2 * m, CROP + 2 * m);
-    let after = render(&area, &key, st, 1, &views, &d.proxy).crop(x0 - mx, y0 - my, CROP, CROP);
-    let scene = Scene { factor: 1, sample: &d.proxy };
+    let after = render(&area, &key, st, 1, &views, &d).crop(x0 - mx, y0 - my, CROP, CROP);
+    let scene = Scene { factor: 1, sample: &d.proxy, noise: None };
     let before = develop(&d.full.crop(x0, y0, CROP, CROP), st, &Dev::default(), &Views::default(), scene);
     let make = |i: &Img| ui::surface(i.w, i.h, to_view(i, Stretch::default(), key.1));
     *s.crop.borrow_mut() = make(&before).zip(make(&after)).map(|(b, a)| (b, a, x0, y0));

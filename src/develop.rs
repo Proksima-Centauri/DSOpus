@@ -1,5 +1,5 @@
 //! Geometry (crop, rotate), stretch/correction pipeline and the GraXpert bridge.
-use crate::{progress, i18n::tr, io, local, mask::{View, CURVES, LEVELS, MIXER, SLOTS}, processing::{Img, Stretch}};
+use crate::{progress, i18n::tr, io, local, local_contrast, mask::{View, CURVES, LEVELS, LOCAL_CONTRAST, MIXER, SLOTS}, processing::{Img, Stretch}};
 use rayon::prelude::*;
 use std::{f32::consts::{FRAC_PI_2, PI, TAU}, path::Path, process::Command, sync::OnceLock};
 
@@ -89,6 +89,8 @@ pub struct Dev {
     pub texture: f32, pub clarity: f32, pub dehaze: f32,
     /// Colour mixer, -1..1 per colour range (see `CENTRES`): [hue, saturation, luminance].
     pub mixer: [[f32; 3]; 8],
+    /// Multiscale Local Contrast; `None` = switched off.
+    pub local_contrast: Option<local_contrast::Params>,
 }
 
 /// Hue (OKLCh degrees) at the centre of each mixer range: red, orange, yellow, green, aqua,
@@ -334,12 +336,17 @@ pub struct Scene<'a> {
     /// The whole image (any size). Image-wide levels are measured on it, so that the
     /// preview, the star inspector and the saved file agree.
     pub sample: &'a Img,
+    /// Noise of the linear image being processed (full or proxy), for Local Contrast.
+    /// `None` = measure it on the pixels given.
+    pub noise: Option<&'a local_contrast::Noise>,
 }
 
 /// `masks` limits each adjustment slot (see `mask::SLOT_NAMES`); `None` = whole image.
 pub fn develop(img: &Img, st: Stretch, d: &Dev, masks: &[Option<View>; SLOTS], scene: Scene) -> Img {
+    // Local Contrast at zero strength is the same as switched off.
+    let contrast = d.local_contrast.filter(local_contrast::Params::is_active);
     // Nothing selected: keep linear data untouched.
-    if st == Stretch::default() && *d == Dev::default() {
+    if st == Stretch::default() && contrast.is_none() && (Dev { local_contrast: None, ..*d }) == Dev::default() {
         return img.crop(0, 0, img.w, img.h);
     }
     // Per channel first, then the composite RGB adjustment.
@@ -399,6 +406,11 @@ pub fn develop(img: &Img, st: Stretch, d: &Dev, masks: &[Option<View>; SLOTS], s
             0.0
         };
         local::apply(&mut px, img.w, img.h, amounts, veil, scene.factor, masks);
+    }
+    if let Some(p) = contrast {
+        let noise = scene.noise.copied().unwrap_or_else(|| local_contrast::Noise::measure(img));
+        let model = local_contrast::Model::new(noise, scene.sample, |p| lum(pixel(p, [1.0; SLOTS])));
+        local_contrast::apply(&mut px, img.w, img.h, &p, scene.factor, &model, &masks[LOCAL_CONTRAST]);
     }
     Img { w: img.w, h: img.h, px }
 }
@@ -709,7 +721,7 @@ mod tests {
         let img = Img { w: 2, h: 1, px: vec![[0.2, 0.3, 0.8]; 2] };
         let mut d = Dev::default();
         d.mixer[5] = [0.5, -1.0, 0.5];
-        let scene = Scene { factor: 1, sample: &img };
+        let scene = Scene { factor: 1, sample: &img, noise: None };
         let data = [255u8, 0];
         let mut masks: [Option<View>; SLOTS] = Default::default();
         masks[MIXER] = Some(View { data: &data, stride: 2, x0: 0, y0: 0 });
@@ -728,7 +740,7 @@ mod tests {
         let mut d = Dev { exposure: 0.5, contrast: 0.2, shadows: 0.3, temp: 0.4, saturation: 0.5, ..Default::default() };
         d.tone.levels[0] = [0.1, 1.3, 0.9];
         let st = Stretch::default();
-        let scene = Scene { factor: 1, sample: &img };
+        let scene = Scene { factor: 1, sample: &img, noise: None };
         let full = develop(&img, st, &d, &Default::default(), scene);
         let data = [255u8, 0];
         let masks = [Some(View { data: &data, stride: 2, x0: 0, y0: 0 }); SLOTS];
