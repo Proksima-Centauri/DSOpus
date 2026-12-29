@@ -371,6 +371,12 @@ fn density_percentiles(profile: &[f64], near: f64, far: f64) -> [f64; 2] {
     [quantile(0.1), quantile(0.9)]
 }
 impl DustVolume {
+    #[cfg(test)]
+    pub(crate) fn test_uniform() -> Self {
+        Self { near_pc: 100.0, far_pc: 200.0, side: 2, layers: 2,
+            dust_percentiles_pc: [110.0, 190.0], values: vec![1.0; 8] }
+    }
+
     pub fn sample(&self, u: f32, v: f32, t: f32) -> f32 {
         let coord = |x: f32, n: usize| {
             let f = x.clamp(0.0, 1.0) * (n - 1) as f32;
